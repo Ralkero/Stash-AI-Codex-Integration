@@ -25,6 +25,10 @@ contract, permission or approval change.
   exceeded, instead of being buffered whole and measured afterwards.
 - Model lifecycle is conservative: an unrecognized or missing lifecycle is
   reported as `unknown`, is never a default and cannot be selected.
+- Fix the Windows key helper, found by the first real DPAPI run: Windows
+  PowerShell 5.1 started from a PowerShell 7 session could not load
+  `ConvertFrom-SecureString`. The helper and the companion now call DPAPI
+  through .NET (`ProtectedData`, current user). The stored format is unchanged.
 - `Configure-Claude.ps1` gains `-StateRoot` and `-FromStandardInput` so the real
   DPAPI round trip runs in Windows CI with a disposable key.
 - Provider-neutral toolbar icon (`assets/stash-ai.png`) replaces `codex.png`.
