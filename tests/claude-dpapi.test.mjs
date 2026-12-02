@@ -38,6 +38,13 @@ function configure(stateRoot, args, input = "") {
     child.stdin.end(input);
   });
 }
+// Helper output for a failure message, with the key and any long hex removed.
+const shown = (result) =>
+  (result.stdout + "\n" + result.stderr)
+    .split(KEY)
+    .join("<key>")
+    .replace(/[0-9a-fA-F]{24,}/g, "<hex>")
+    .slice(0, 1500);
 async function state() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "stash-ai-dpapi-"));
   // Unrelated companion state that configuration must never touch.
@@ -68,7 +75,7 @@ test(
   async () => {
     const { dir, untouched, file } = await state();
     const stored = await configure(dir, ["-FromStandardInput"], KEY + "\r\n");
-    assert.equal(stored.code, 0);
+    assert.equal(stored.code, 0, shown(stored));
     const output = stored.stdout + stored.stderr;
     assert.ok(!output.includes(KEY), "the key is never printed");
     const record = JSON.parse(await fs.readFile(file, "utf8"));

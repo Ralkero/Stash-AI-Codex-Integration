@@ -25,7 +25,9 @@ if ($Remove) {
 if (-not (Test-Path -LiteralPath $stateRoot)) { throw 'The companion state folder does not exist yet. Run Install.ps1 or Start.ps1 first.' }
 if ($FromStandardInput) {
   $secure = New-Object Security.SecureString
-  $line = [Console]::In.ReadLine()
+  # PowerShell may already have collected redirected input as pipeline input.
+  $line = @($input) | Select-Object -First 1
+  if (-not $line) { $line = [Console]::In.ReadLine() }
   if ($line) { foreach ($character in $line.Trim().ToCharArray()) { $secure.AppendChar($character) } }
   $line = $null
 } else {
