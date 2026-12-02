@@ -173,12 +173,21 @@ async function companion({
     return JSON.parse(text);
   };
   token = (await request("/pair", { code: "fixture" })).token;
+  const idle = async (id) => {
+    for (let i = 0; i < 400; i++) {
+      if ((await request("/history", { id })).active === false) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw Error("the turn never became idle");
+  };
   const settled = () =>
     new Promise((resolve) => {
       const on = (m) => {
         if (m.method !== "turn/completed") return;
         claude.off("notification", on);
-        setTimeout(() => resolve(m.params.turn), 25);
+        // The companion publishes completion after its own durable writes.
+        // Wait for that, however long the host takes, instead of a fixed delay.
+        idle(m.params.threadId).then(() => resolve(m.params.turn));
       };
       claude.on("notification", on);
     });
@@ -191,6 +200,7 @@ async function companion({
     request,
     responses,
     settled,
+    idle,
     get codex() {
       return codex;
     },
@@ -465,7 +475,7 @@ test("Codex still operates; Claude without a key is guidance, not a fallback", a
         turn: { id: "codex-turn", status: "completed" },
       },
     });
-    await new Promise((r) => setTimeout(r, 25));
+    await c.idle("codex-thread");
     await fs.writeFile(
       path.join(c.dir, "anthropic-credential.json"),
       JSON.stringify({ schema: 1, protection: "plain", value: KEY }),
