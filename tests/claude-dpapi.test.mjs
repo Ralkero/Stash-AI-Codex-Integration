@@ -190,10 +190,12 @@ test("a DPAPI record is never readable off Windows, and plaintext is never writt
     /CLAUDE_CREDENTIAL_UNREADABLE/,
   );
   const script = await fs.readFile(helper, "utf8");
-  assert.match(script, /protection = 'dpapi'/);
+  assert.match(script, /"protection":"dpapi"/);
+  assert.match(script, /ProtectedData\]::Protect\(/);
+  assert.match(script, /DataProtectionScope\]::CurrentUser/);
   assert.doesNotMatch(
     script,
-    /protection = 'plain'|-AsPlainText|Write-Output \$secure/,
+    /"protection":"plain"|-AsPlainText|Write-Output \$(secure|value|bytes)/,
   );
   const node = await fs.readFile(
     new URL("../scripts/configure-claude.mjs", import.meta.url),

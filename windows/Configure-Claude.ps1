@@ -53,7 +53,7 @@ try {
 } finally {
   [Array]::Clear($bytes, 0, $bytes.Length)
 }
-# Hexadecimal only, so the record needs no JSON escaping. protection = 'dpapi'
+# Hexadecimal only, so the record needs no JSON escaping.
 $value = [BitConverter]::ToString($protected).Replace('-', '').ToLowerInvariant()
 $temporary = $target + '.' + [guid]::NewGuid().ToString() + '.tmp'
 try {
