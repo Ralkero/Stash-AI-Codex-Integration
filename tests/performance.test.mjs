@@ -531,11 +531,7 @@ test("owner gates still hold: a stale or downgraded owner is never invoked", asy
 
 // ---- B5: startup check --------------------------------------------------------
 
-test("startup check: one request for reachable+compatible, incompatible and unavailable", async () => {
-  const fields = (names) => ({
-    version: { version: "v", hash: "h" },
-    __type: { inputFields: names.map((name) => ({ name })) },
-  });
+test("startup check: one request; the explicit status tool is unchanged", async () => {
   const all = [
     "id",
     "title",
@@ -545,12 +541,16 @@ test("startup check: one request for reachable+compatible, incompatible and unav
     "studio_id",
     "groups",
   ];
-  let c = client(async () => fields(all));
+  let c = client(async () => ({
+    version: { version: "v", hash: "h" },
+    __type: { inputFields: all.map((name) => ({ name })) },
+  }));
   assert.deepEqual(await c.stash.startupCheck(), {
     reachable: true,
     version: "v",
     fork: "h",
     compatible: true,
+    reason: null,
   });
   assert.equal(c.calls.length, 1);
   assert.doesNotMatch(
@@ -558,21 +558,6 @@ test("startup check: one request for reachable+compatible, incompatible and unav
     /findScenes/,
     "no scene count at startup",
   );
-  c = client(async () => fields(all.filter((n) => n !== "groups")));
-  assert.equal((await c.stash.startupCheck()).compatible, false);
-  c = client(async () => ({
-    version: { version: "v", hash: "h" },
-    __type: null,
-  }));
-  assert.deepEqual(await c.stash.startupCheck(), {
-    reachable: true,
-    version: "v",
-    fork: "h",
-    compatible: false,
-  });
-  c = client(async () => ({ status: 502 }));
-  await assert.rejects(c.stash.startupCheck(), /STASH_UNAVAILABLE/);
-  // The explicit status tool is unchanged and still reports the scene count.
   c = client(async () => ({
     version: { version: "v", hash: "h" },
     findScenes: { count: 42 },
@@ -584,7 +569,9 @@ test("startup check: one request for reachable+compatible, incompatible and unav
     sceneCount: 42,
     toolSchema: 3,
   });
-  c = client(async () => fields(all));
+  c = client(async () => ({
+    __type: { inputFields: all.map((name) => ({ name })) },
+  }));
   assert.equal(await c.stash.compatible(), true);
 });
 

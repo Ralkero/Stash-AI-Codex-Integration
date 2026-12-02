@@ -105,6 +105,8 @@ test("isolated HTTP bulk approval is authenticated, frozen, one-time, and REMOVE
         };
       } else if (q.includes("__type"))
         data = {
+          // A real server answers both fields of the one startup request.
+          version: { version: "fixture", hash: "fixture" },
           __type: {
             inputFields: [
               "id",

@@ -21,6 +21,8 @@ test("real HTTP and browser WebSocket require authenticated review, reject repla
       JSON.stringify({
         data: q.includes("__type")
           ? {
+              // A real server answers both fields of the one startup request.
+              version: { version: "fixture", hash: "fixture" },
               __type: {
                 inputFields: [
                   "id",

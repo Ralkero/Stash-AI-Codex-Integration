@@ -143,6 +143,7 @@ export async function createService({
     codexState = "connecting",
     codexError = null,
     stashReachable = false,
+    stashCompatibility = "unchecked",
     lastError = null;
   const active = new Map(),
     subscribers = new Map();
@@ -337,9 +338,17 @@ export async function createService({
       // One request for reachability and compatibility.
       const startup = await stash.startupCheck();
       stashReachable = startup.reachable;
+      stashCompatibility = startup.reason || "compatible";
+      // Writes need an explicit, strictly true compatibility result.
       proposals.writesEnabled =
-        anyReady() && config.writesEnabled === true && startup.compatible;
+        anyReady() &&
+        config.writesEnabled === true &&
+        startup.compatible === true;
     } catch {
+      // Fail closed: an unanswered check never leaves writes enabled.
+      stashReachable = false;
+      stashCompatibility = "STASH_UNAVAILABLE";
+      proposals.writesEnabled = false;
       lastError = "STASH_UNAVAILABLE";
     }
   };
@@ -516,6 +525,8 @@ export async function createService({
       defaultProvider: defaultProvider(),
       providers: { claude: claude.state, codex: codexState },
       stashReachable,
+      // Why writes are or are not eligible: a fixed code only.
+      stashCompatibility,
       toolSchema: TOOL_SCHEMA,
       pluginAdapters: adapters.snapshot(),
       scenePresentations: presentations.available ? "available" : "unavailable",

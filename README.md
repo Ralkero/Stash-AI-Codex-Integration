@@ -96,7 +96,10 @@ The installer copies the companion to
 `~/.local/share/stash-ai-command-center/app`, the plugin to
 `~/.stash/plugins/stash-ai-command-center`, and enables the
 `stash-ai-command-center` user service. It refuses to overwrite an existing
-installation. Set `STASH_PLUGINS_DIR` or `STASH_GRAPHQL_URL` if yours differ.
+installation: if the application folder, the plugin folder or the service unit
+file (`~/.config/systemd/user/stash-ai-command-center.service`, including a
+symbolic link at that path) already exists, it stops before creating anything.
+Move or remove the existing item yourself; the installer never does. Set `STASH_PLUGINS_DIR` or `STASH_GRAPHQL_URL` if yours differ.
 
 Then, from `~/.local/share/stash-ai-command-center/app/linux`:
 

@@ -9,8 +9,10 @@ unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 unit="$unit_dir/stash-ai-command-center.service"
 stash_url="${STASH_GRAPHQL_URL:-http://localhost:9999/graphql}"
 
-for target in "$app_root" "$plugin_root"; do
-  if [ -e "$target" ]; then
+# Every destination is checked before anything is created. -L also catches a
+# symbolic link, including a dangling one, so a link is never followed.
+for target in "$app_root" "$plugin_root" "$unit"; do
+  if [ -e "$target" ] || [ -L "$target" ]; then
     echo "Existing target requires an explicit backed-up update: $target" >&2
     exit 1
   fi
@@ -31,6 +33,9 @@ for file in "$source_root"/plugin/*.* "$source_root"/plugin/assets/*; do
   cmp -s "$file" "$plugin_root/$relative" || { echo "Plugin copy mismatch: $relative" >&2; exit 1; }
 done
 
+# Exclusive create: with noclobber the redirection fails if anything, even a
+# link, appeared at this path after the check above. Nothing is replaced.
+set -o noclobber
 cat > "$unit" <<UNIT
 [Unit]
 Description=Stash AI Command Center companion (loopback only)
@@ -47,6 +52,7 @@ NoNewPrivileges=true
 [Install]
 WantedBy=default.target
 UNIT
+set +o noclobber
 systemctl --user daemon-reload
 systemctl --user enable --now stash-ai-command-center.service
 

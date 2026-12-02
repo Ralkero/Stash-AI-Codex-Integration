@@ -34,6 +34,8 @@ test("complete HTTP approval flow against isolated GraphQL fixture; never produc
     let data;
     if (query.includes("__type"))
       data = {
+        // A real server answers both fields of the one startup request.
+        version: { version: "fixture", hash: "fixture" },
         __type: {
           inputFields: [
             "id",

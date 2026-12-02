@@ -103,16 +103,34 @@ export class Stash {
   }
   // Startup only: reachability and SceneUpdateInput compatibility in one
   // request. Not a substitute for the live checks made before a write.
+  // Compatibility needs BOTH a usable version identity (the same shape
+  // status() reads: version{version hash}) and the required input fields. A
+  // server that answers without one is reachable, but never compatible.
   async startupCheck() {
     const r = await this.query(
       '{version{version hash} __type(name:"SceneUpdateInput"){inputFields{name}}}',
     );
-    const names = r.__type?.inputFields?.map((f) => f.name) || [];
+    const v = r.version;
+    const versionKnown =
+      v !== null &&
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      typeof v.version === "string" &&
+      v.version.trim().length > 0;
+    const fields = r.__type?.inputFields;
+    const names = Array.isArray(fields) ? fields.map((f) => f?.name) : [];
+    const schemaOk = REQUIRED_INPUT_FIELDS.every((n) => names.includes(n));
     return {
       reachable: true,
-      version: r.version?.version ?? null,
-      fork: r.version?.hash ?? null,
-      compatible: REQUIRED_INPUT_FIELDS.every((n) => names.includes(n)),
+      version: versionKnown ? v.version : null,
+      fork: versionKnown && typeof v.hash === "string" ? v.hash : null,
+      compatible: versionKnown && schemaOk,
+      // A fixed code, never response content.
+      reason: !versionKnown
+        ? "STASH_VERSION_UNAVAILABLE"
+        : !schemaOk
+          ? "STASH_SCHEMA_INCOMPATIBLE"
+          : null,
     };
   }
   async status() {

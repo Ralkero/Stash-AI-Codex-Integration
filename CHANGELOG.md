@@ -36,6 +36,21 @@ GraphQL and database performance (no safety, approval or recovery change):
   byte-identical to the previous implementation.
 - `npm run bench` runs a fixture benchmark of all of the above.
 
+Corrections after review (same version):
+
+- Startup compatibility now fails closed. `startupCheck()` reported a
+  compatible state when the response had no usable `version` object, as long as
+  the schema fields were present, and that could enable writes. Compatibility
+  now requires both a version string and the required input fields; the status
+  reports a fixed reason (`stashCompatibility`). A failed startup check also
+  disables writes instead of leaving the previous value. Still one request.
+- The Linux installer could overwrite an existing systemd user unit. The unit
+  path is now part of the refuse-to-overwrite check (files and symbolic links,
+  including dangling ones), checked before anything is created, and the unit is
+  written with an exclusive create.
+- Three service test fixtures now answer both fields of the single startup
+  request, as a real server does; they had been answering only the schema half.
+
 ## 0.13.1 — 2026-12-02
 
 Reliability and recovery pass on the Claude provider. No architecture, tool

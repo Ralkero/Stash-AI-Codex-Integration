@@ -29,7 +29,7 @@ projections. It lives in memory and resets when the companion stops.
 | Audit page | `findScenes` count plus a separate `total` count | one `findScenes` count | `scanned + remaining = total` on every page of both passes; cursor and ordering checks; the complete verification pass; environment check |
 | Approved mutation | returned the expanded scene | returns `id` | preflight, approval, durable intent, independent readback, uncertain handling |
 | Plugin inventory | one request per caller | overlapping callers share one | every operation still performs a live check; nothing is cached after the request settles; a downgraded owner is not invoked |
-| Startup | `status()` then `compatible()` | one `startupCheck()` | `stash_status` tool unchanged; live checks before writes unchanged |
+| Startup | `status()` then `compatible()` | one `startupCheck()` | `stash_status` tool unchanged; live checks before writes unchanged; compatible only with a usable `version{version}` string AND the required `SceneUpdateInput` fields, otherwise writes stay disabled and `status.stashCompatibility` gives `STASH_VERSION_UNAVAILABLE`, `STASH_SCHEMA_INCOMPATIBLE` or `STASH_UNAVAILABLE` |
 | SQLite projection | every table hashed before and after | a table that loses no rows reuses its hash | read-only connection, read transaction, schema fingerprint, whole-table fingerprints, dependency and cascade checks, blob safety |
 
 Audit total without the extra query: scene IDs are positive, so the count of
