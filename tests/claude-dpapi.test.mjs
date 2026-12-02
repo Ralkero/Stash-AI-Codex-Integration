@@ -85,7 +85,7 @@ test(
       "value",
     ]);
     assert.equal(record.protection, "dpapi");
-    assert.match(record.value, /^[0-9a-fA-F]{32,8192}$/);
+    assert.match(record.value, /^[0-9a-f]{32,8192}$/);
     assert.ok(
       !record.value.includes(KEY) && !JSON.stringify(record).includes(KEY),
     );

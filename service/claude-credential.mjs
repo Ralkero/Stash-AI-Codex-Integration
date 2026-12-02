@@ -6,23 +6,31 @@ import { execFile } from "node:child_process";
 export const CREDENTIAL_FILE = "anthropic-credential.json";
 const KEY = /^[\x21-\x7e]{20,512}$/;
 
-// Windows DPAPI (current user) through the built-in PowerShell. Only the
-// ciphertext is sent on stdin; the plaintext returns on a private pipe.
+// Windows DPAPI (current user) through .NET in the built-in PowerShell. Only
+// the ciphertext is sent on stdin; the plaintext returns on a private pipe.
+// PSModulePath is not inherited: a value set by PowerShell 7 stops Windows
+// PowerShell 5.1 from loading its own modules.
 function dpapiUnprotect(value) {
   return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    for (const name of Object.keys(env))
+      if (name.toLowerCase() === "psmodulepath") delete env[name];
     const child = execFile(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", "-"],
-      { windowsHide: true, timeout: 15000, maxBuffer: 4096 },
+      { windowsHide: true, timeout: 15000, maxBuffer: 4096, env },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
     child.stdin.end(
       [
         "$ErrorActionPreference = 'Stop'",
-        `$secure = ConvertTo-SecureString -String '${value}'`,
-        "$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)",
-        "try { [Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)) }",
-        "finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }",
+        "Add-Type -AssemblyName System.Security",
+        `$hex = '${value}'`,
+        "$bytes = New-Object byte[] ($hex.Length / 2)",
+        "for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }",
+        "$plain = [Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)",
+        "[Console]::Out.Write([Text.Encoding]::Unicode.GetString($plain))",
+        "",
         "",
       ].join("\n"),
     );
@@ -68,7 +76,7 @@ export class ClaudeCredential {
       // A DPAPI blob is bound to the Windows account that created it.
       if (
         this.platform !== "win32" ||
-        !/^[0-9a-fA-F]{32,8192}$/.test(data.value)
+        !/^([0-9a-fA-F]{2}){16,4096}$/.test(data.value)
       )
         throw Error("CLAUDE_CREDENTIAL_UNREADABLE");
       try {

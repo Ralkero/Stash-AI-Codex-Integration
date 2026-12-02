@@ -4,6 +4,9 @@ param([switch]$Remove, [switch]$Status, [switch]$FromStandardInput, [string]$Sta
 # user, and written only to the companion's restricted state directory. It is
 # never printed, logged, placed on a command line or sent to the browser.
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 started from a PowerShell 7 session inherits a module
+# path that prevents its own modules from loading. Restore its defaults.
+if ($PSVersionTable.PSVersion.Major -le 5) { $env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
 # -StateRoot selects another companion state folder (used by automated tests).
 # -FromStandardInput reads the key as one line from standard input instead of
 # the hidden prompt, for non-interactive use. Neither puts the key on a command
@@ -34,13 +37,28 @@ if ($FromStandardInput) {
   $secure = Read-Host -AsSecureString 'Paste your Anthropic API key (input is hidden)'
 }
 if ($secure.Length -lt 20 -or $secure.Length -gt 512) { throw 'That does not look like an API key. Nothing was changed.' }
-# ConvertFrom-SecureString without -Key uses DPAPI bound to this Windows account.
-$record = [ordered]@{ schema = 1; protection = 'dpapi'; value = (ConvertFrom-SecureString -SecureString $secure) }
-$secure.Dispose()
+# DPAPI for the current Windows account, called through .NET so it does not
+# depend on a PowerShell module being loadable. The stored value is the
+# protected UTF-16 text as hexadecimal.
+Add-Type -AssemblyName System.Security
+$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try {
+  $bytes = [Text.Encoding]::Unicode.GetBytes([Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer))
+} finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+  $secure.Dispose()
+}
+try {
+  $protected = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+} finally {
+  [Array]::Clear($bytes, 0, $bytes.Length)
+}
+# Hexadecimal only, so the record needs no JSON escaping. protection = 'dpapi'
+$value = [BitConverter]::ToString($protected).Replace('-', '').ToLowerInvariant()
 $temporary = $target + '.' + [guid]::NewGuid().ToString() + '.tmp'
 try {
   # UTF-8 without a byte-order mark; other configuration files are untouched.
-  [IO.File]::WriteAllText($temporary, ($record | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+  [IO.File]::WriteAllText($temporary, ('{"schema":1,"protection":"dpapi","value":"' + $value + '"}'), (New-Object Text.UTF8Encoding($false)))
   Move-Item -LiteralPath $temporary -Destination $target -Force
 } finally {
   if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
