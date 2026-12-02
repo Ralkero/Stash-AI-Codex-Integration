@@ -562,3 +562,52 @@ test("new provider operations require the same pairing and replay protection", a
     await c.close();
   }
 });
+
+test("diagnostics are authenticated aggregates with no private content", async () => {
+  const c = await companion();
+  try {
+    const open = await fetch(
+      `http://127.0.0.1:${c.app.config.port}/diagnostics`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:9999",
+        },
+        body: "{}",
+      },
+    ).then((r) => r.json());
+    assert.equal(open.error, "AUTH_REQUIRED");
+    const d = await c.request("/diagnostics");
+    assert.equal(d.schema, 1);
+    assert.equal(d.graphql.inFlight, 0);
+    // Startup now costs one request for reachability and compatibility.
+    const startup = d.graphql.queries.filter(
+      (q) => q.operation === "query version",
+    );
+    assert.equal(startup.length, 1);
+    assert.equal(startup[0].count, 1);
+    assert.ok(!d.graphql.queries.some((q) => q.operation === "query __type"));
+    assert.deepEqual(d.sqlite, { projections: [] });
+    for (const q of d.graphql.queries) {
+      assert.match(q.fingerprint, /^[0-9a-f]{16}$/);
+      assert.match(q.operation, /^(query|mutation) [A-Za-z_]\w*$/);
+    }
+    const text = JSON.stringify(d);
+    for (const forbidden of [
+      "SECRET",
+      "inputFields",
+      "findScene(",
+      "/graphql",
+      "127.0.0.1",
+      "fixture",
+    ])
+      assert.ok(!text.includes(forbidden), forbidden);
+    assert.equal(
+      (await c.request("/diagnostics", { extra: 1 })).error,
+      "INVALID_INPUT",
+    );
+  } finally {
+    await c.close();
+  }
+});

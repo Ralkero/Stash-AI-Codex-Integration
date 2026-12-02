@@ -1,5 +1,33 @@
 # Security boundary
 
+## v0.13.2 diagnostics privacy
+
+`/diagnostics` is an authenticated operation like every other and returns
+aggregate counters only. The monitor is given a query document once, to hash
+it and derive a label from schema identifiers; it is never given variables,
+response data, error text, headers or the API key, and it stores no document.
+SQLite measurements are table names, row counts, durations and process memory
+figures; the database path and row contents are never passed to it. There is
+no persistent request log. Tests assert that private fixture values, query
+text, variables, error text and the key do not appear in the monitor or its
+summary.
+
+The performance changes add no cache of library data. Plugin-inventory
+sharing covers only requests that overlap in time, and the shared entry is
+discarded when it settles. No model-facing tool was added or changed.
+
+## v0.13.2 Linux hosts
+
+The companion binds to `127.0.0.1` and runs as an unprivileged systemd user
+service with `NoNewPrivileges`. Its state directory is created with mode 0700.
+There is no DPAPI equivalent in use: the Anthropic API key is stored
+unencrypted in `anthropic-credential.json` inside that directory, protected
+only by file ownership. Any process running as the same user, and root, can
+read it. The key helper reads it from a hidden terminal prompt and refuses to
+run without a terminal, so the key never appears in arguments, shell history
+or logs. Pairing, origin checks and every tool and approval rule are identical
+to Windows.
+
 ## v0.13.1 execution honesty and credential verification
 
 **An operation is never misreported.** The transcript records what the

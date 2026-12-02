@@ -58,6 +58,7 @@ export function attachWebSocket(server, handle, auth) {
             "/review-decision-confirm",
             "/conversations",
             "/providers",
+            "/diagnostics",
             "/new",
             "/history",
             "/send",

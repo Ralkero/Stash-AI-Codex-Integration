@@ -143,6 +143,48 @@ function harness({
           }
           return providers;
         }
+        if (path === "/diagnostics")
+          return {
+            schema: 1,
+            sampleWindow: 256,
+            fingerprintLimit: 128,
+            graphql: {
+              total: 41,
+              inFlight: 0,
+              failed: 2,
+              timeouts: 1,
+              queries: [
+                {
+                  fingerprint: "0123456789abcdef",
+                  operation: "query findScene",
+                  count: 40,
+                  averageMs: 3.5,
+                  p95Ms: 9,
+                  maxMs: 20,
+                  failed: 2,
+                  averageRequestBytes: 300,
+                  averageResponseBytes: null,
+                },
+              ],
+            },
+            sqlite: {
+              projections: [
+                {
+                  outcome: "ok",
+                  durationMs: 480,
+                  totalRows: 240800,
+                  heapBeforeBytes: 0,
+                  heapAfterBytes: 52428800,
+                  rssBeforeBytes: 0,
+                  rssAfterBytes: 10485760,
+                  tables: [
+                    { table: "scenes_tags", rows: 80000, readMs: 90 },
+                    { table: "tags", rows: 800, readMs: 1 },
+                  ],
+                },
+              ],
+            },
+          };
         if (path === "/conversations" && rows) return rows;
         if (path === "/conversations")
           return [
@@ -847,5 +889,63 @@ test("Claude streaming, provider-aware failure and cancellation use the existing
   });
   await ui.settle();
   assert.match(ui.text(), /Nothing was switched to another provider/);
+  ui.close();
+});
+
+test("a stale saved pairing can always be cleared with Disconnect browser", async () => {
+  const ui = harness({ sendErrors: [] });
+  await ui.settle();
+  const original = ui.client.call.bind(ui.client);
+  ui.client.call = async (path, args) => {
+    if (path === "/unpair") throw Error("AUTH_REQUIRED");
+    return original(path, args);
+  };
+  ui.find("Advanced View").props.onClick();
+  await ui.settle();
+  ui.find("Disconnect browser").props.onClick();
+  await ui.settle();
+  assert.match(ui.text(), /Connect your local companion/);
+  assert.ok(ui.find("Pair this browser"));
+  ui.close();
+});
+
+test("diagnostics panel loads only on Refresh and shows aggregates", async () => {
+  const ui = harness();
+  await ui.settle();
+  assert.ok(!ui.find("Refresh diagnostics"), "Advanced View only");
+  ui.find("Advanced View").props.onClick();
+  await ui.settle();
+  await ui.settle();
+  assert.equal(
+    ui.calls.filter((c) => c.path === "/diagnostics").length,
+    0,
+    "never requested automatically",
+  );
+  assert.match(ui.text(), /Not loaded\. Counts and timings only/);
+  ui.find("Refresh diagnostics").props.onClick();
+  await ui.settle();
+  assert.equal(ui.calls.filter((c) => c.path === "/diagnostics").length, 1);
+  const text = ui.text();
+  assert.match(
+    text,
+    /41 Stash requests since the companion started · 0 in flight · 2 failed · 1 timed out/,
+  );
+  assert.match(text, /query findScene/);
+  assert.match(
+    text,
+    /unavailable/,
+    "an unmeasured response size is labelled, not estimated",
+  );
+  assert.match(text, /95th percentile of the most recent 256 requests/);
+  assert.match(
+    text,
+    /SQLite projection \(ok\): 480 ms · 240800 rows in 2 tables · heap 50 MB · RSS 10 MB · slowest table scenes_tags/,
+  );
+  for (let i = 0; i < 3; i++) await ui.settle();
+  assert.equal(
+    ui.calls.filter((c) => c.path === "/diagnostics").length,
+    1,
+    "no polling",
+  );
   ui.close();
 });

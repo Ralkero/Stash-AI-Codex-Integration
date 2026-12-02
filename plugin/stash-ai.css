@@ -666,3 +666,18 @@
 .stash-ai-page .stash-ai-provider-line {
   margin: 0 0 0.35rem;
 }
+.stash-ai-page .stash-ai-diagnostics {
+  margin: 0 0 0.75rem;
+}
+.stash-ai-page .stash-ai-diagnostics-table {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  margin: 0.5rem 0;
+  width: 100%;
+}
+.stash-ai-page .stash-ai-diagnostics-table th,
+.stash-ai-page .stash-ai-diagnostics-table td {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 0.2rem 0.5rem;
+  text-align: left;
+}

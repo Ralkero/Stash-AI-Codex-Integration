@@ -959,3 +959,90 @@ test("manifest pages expose every row once and isolated scene lookup", async () 
   );
   assert.equal(f.writes, 0);
 });
+
+// ---- audit coverage without a separate total query --------------------------
+
+test("audit total comes from the first page, and both passes keep scanned + remaining = total", async () => {
+  const f = await fixture(230);
+  const seen = [];
+  const page = f.adapter.page;
+  f.adapter.page = async (after) => {
+    const p = await page(after);
+    delete p.total; // the real adapter no longer returns one
+    seen.push({ after, remaining: p.remaining, rows: p.rows.length });
+    return p;
+  };
+  const a = await f.audit();
+  assert.equal(a.status, "complete");
+  assert.equal(a.total, 230);
+  assert.equal(a.rows.length, 230);
+  // Scan: 0, 100, 200, then the empty page; verify repeats the same cursors.
+  assert.deepEqual(
+    seen.map((p) => [p.after, p.remaining, p.rows]),
+    [
+      [0, 230, 100],
+      [100, 130, 100],
+      [200, 30, 30],
+      [230, 0, 0],
+      [0, 230, 100],
+      [100, 130, 100],
+      [200, 30, 30],
+      [230, 0, 0],
+    ],
+  );
+});
+for (const [name, change, expected] of [
+  [
+    "a scene added during the scan",
+    (f) => f.scenes.push({ ...f.scenes[0], id: "999999" }),
+    /AUDIT_COVERAGE_CHANGED/,
+  ],
+  [
+    "a scene removed ahead of the cursor during the scan",
+    (f) => f.scenes.pop(),
+    /AUDIT_COVERAGE_CHANGED/,
+  ],
+])
+  test(`audit detects ${name}`, async () => {
+    const f = await fixture(230);
+    const page = f.adapter.page;
+    let calls = 0;
+    f.adapter.page = async (after) => {
+      if (++calls === 2) change(f);
+      const p = await page(after);
+      delete p.total;
+      return p;
+    };
+    const a = await f.audit();
+    assert.notEqual(a.status, "complete");
+    assert.match(a.error, expected);
+  });
+test("the verification pass re-establishes the total and rejects a changed library", async () => {
+  for (const change of [
+    (f) => f.scenes.push({ ...f.scenes[0], id: "999999" }), // grew
+    (f) => f.scenes.shift(), // an already-scanned scene disappeared
+  ]) {
+    const f = await fixture(230);
+    const page = f.adapter.page;
+    let calls = 0;
+    f.adapter.page = async (after) => {
+      // Pages 1-4 are the scan; the change lands before verification starts.
+      if (++calls === 5) change(f);
+      const p = await page(after);
+      delete p.total;
+      return p;
+    };
+    const a = await f.audit();
+    assert.notEqual(a.status, "complete");
+    assert.match(a.error, /AUDIT_COVERAGE_CHANGED|AUDIT_SCENE_CHANGED/);
+  }
+});
+test("an audit can only establish its total from cursor zero", async () => {
+  const f = await fixture(30);
+  const started = await f.engine.start("owner", "thread", {});
+  const job = f.engine.jobs.get(started.id);
+  job.cursor = 10; // a resumed job that somehow lost its total
+  await f.engine.auditStep(started.id);
+  assert.notEqual(f.engine.jobs.get(started.id).status, "complete");
+  assert.match(f.engine.jobs.get(started.id).error, /AUDIT_COVERAGE_CHANGED/);
+});

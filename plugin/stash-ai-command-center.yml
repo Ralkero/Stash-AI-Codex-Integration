@@ -1,6 +1,6 @@
 name: Stash AI Command Center
 description: Local Claude or Codex conversations and preview-first, bounded Stash operations.
-version: 0.13.1
+version: 0.13.2
 ui:
   assets:
     /: assets

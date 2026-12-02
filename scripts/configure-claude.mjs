@@ -2,16 +2,13 @@
 // test hosts. Windows installations should use the PowerShell helper, which
 // protects the key with DPAPI. Here the key relies on the 0700 state directory.
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { stateDir as defaultStateDir } from "../service/state-dir.mjs";
 import { Store } from "../service/store.mjs";
 import { CREDENTIAL_FILE } from "../service/claude-credential.mjs";
 
-const stateDir = path.join(
-  process.env.LOCALAPPDATA || os.homedir(),
-  "StashAICommandCenter",
-);
+const stateDir = defaultStateDir();
 const file = path.join(stateDir, CREDENTIAL_FILE);
 if (process.argv.includes("--remove")) {
   await fs.rm(file, { force: true });

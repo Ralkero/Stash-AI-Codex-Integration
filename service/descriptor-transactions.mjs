@@ -1,3 +1,4 @@
+import { pluginInventory } from "./stash.mjs";
 import { object, check, id, string } from "./validation.mjs";
 export const DESCRIPTOR_OWNER_VERSION = "0.9.20";
 // Exact audited releases: .21 adds Character reads; .22 only explains their results.
@@ -77,11 +78,7 @@ export class DescriptorTransactions {
     }
   }
   async call(args, expectedOwnerVersion) {
-    const live = await this.stash.query(
-      "{plugins{id version enabled}}",
-      {},
-      { timeoutMs: 8000 },
-    );
+    const live = await pluginInventory(this.stash, { timeoutMs: 8000 });
     const current = live.plugins?.find(
       (p) =>
         p?.id === "scene-auto-tagger" &&

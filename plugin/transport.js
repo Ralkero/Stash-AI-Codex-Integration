@@ -31,7 +31,7 @@
           clearTimeout(timer);
           reject(
             Error(
-              "Companion offline. Start it with Start.ps1, then Retry connection.",
+              "Companion offline. Start it (Start.ps1 on Windows, the stash-ai-command-center user service on Linux), then Retry connection.",
             ),
           );
         };

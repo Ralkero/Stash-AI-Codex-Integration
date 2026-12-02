@@ -277,10 +277,20 @@ export class ExactCharacterCleanup {
       );
       const defs = await this.definitions(allIds),
         byId = new Map(defs.filter(Boolean).map((t) => [t.id, t]));
+      // One batched read for every source row when the adapter supports it.
+      // Each row is still judged on its own result below, exactly as before.
+      const batched = this.adapter.scenes
+        ? await this.adapter.scenes(s.rows.map((r) => r.sceneId))
+        : null;
       for (const r of s.rows) {
         let current;
         try {
-          current = await this.adapter.scene(r.sceneId);
+          if (batched) {
+            const read = batched.get(r.sceneId);
+            if (!read || read.error)
+              throw read?.error || Error("SCENE_NOT_FOUND");
+            current = read.scene;
+          } else current = await this.adapter.scene(r.sceneId);
         } catch (e) {
           excluded.push({
             sceneId: r.sceneId,

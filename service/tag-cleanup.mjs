@@ -389,11 +389,15 @@ export class TagCleanup {
     try {
       if (a.stage === "scan") {
         const p = await this.adapter.page(a.cursor);
-        check(
-          a.total === null || a.total === p.total,
-          "AUDIT_COVERAGE_CHANGED",
-        );
-        a.total = p.total;
+        // The first page, read from cursor 0, establishes the total. Every
+        // later page must still satisfy scanned + remaining = total.
+        if (a.total === null) {
+          check(
+            a.cursor === 0 && a.rows.length === 0,
+            "AUDIT_COVERAGE_CHANGED",
+          );
+          a.total = p.remaining;
+        }
         check(a.total <= LIMITS.scenes, "AUDIT_SCENE_LIMIT");
         check(
           a.rows.length + p.remaining === a.total,
@@ -482,7 +486,8 @@ export class TagCleanup {
         }
       } else {
         const p = await this.adapter.page(a.verifyCursor);
-        check(p.total === a.total, "AUDIT_COVERAGE_CHANGED");
+        // The verification pass re-establishes the total independently: its
+        // first page starts at cursor 0, where remaining is the whole library.
         check(
           a.verifyIndex + p.remaining === a.total,
           "AUDIT_COVERAGE_CHANGED",

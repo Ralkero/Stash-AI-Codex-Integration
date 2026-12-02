@@ -1,5 +1,82 @@
 # Ownership and extension contracts
 
+## v0.13.2 GraphQL and database performance
+
+**Diagnostics.** `service/performance.mjs` counts every `Stash.query()` call:
+executions, successes, failures, timeouts, total/average/maximum time, a p95,
+request bytes and response bytes. A query is identified by the first 16 hex
+digits of the SHA-256 of its document and a structural label such as
+`query findScene` (operation type plus operation name or first root field).
+The monitor never receives variables or response data, so it cannot retain
+them. It is bounded: 128 distinct documents (further ones share one `other`
+bucket), the 256 most recent durations per document, the 8 most recent SQLite
+projections. It lives in memory and resets when the companion stops.
+
+- **p95** is the 95th percentile of the most recent 256 requests of that kind,
+  not of all time. The maximum is all-time.
+- **Response size** is exact when the response body can be read as text (the
+  real Stash client), and reported as unavailable otherwise. It is never
+  estimated, and the response is not copied to measure it.
+- Read it in **Advanced View → Performance diagnostics → Refresh
+  diagnostics**, or through the authenticated `/diagnostics` operation.
+  Nothing polls.
+
+**Optimizations and what each preserves.**
+
+| Change | Before | After | Preserved |
+|---|---|---|---|
+| Exact cleanup preparation reads | one `findScene` request per source row | aliased batches of 20, two in flight | identical selection; each row judged on its own result; null alias is that scene's `SCENE_NOT_FOUND`; a failed batch is re-read singly and never treated as missing scenes; a row whose `id` is not the requested one is re-read |
+| Audit page | `findScenes` count plus a separate `total` count | one `findScenes` count | `scanned + remaining = total` on every page of both passes; cursor and ordering checks; the complete verification pass; environment check |
+| Approved mutation | returned the expanded scene | returns `id` | preflight, approval, durable intent, independent readback, uncertain handling |
+| Plugin inventory | one request per caller | overlapping callers share one | every operation still performs a live check; nothing is cached after the request settles; a downgraded owner is not invoked |
+| Startup | `status()` then `compatible()` | one `startupCheck()` | `stash_status` tool unchanged; live checks before writes unchanged |
+| SQLite projection | every table hashed before and after | a table that loses no rows reuses its hash | read-only connection, read transaction, schema fingerprint, whole-table fingerprints, dependency and cascade checks, blob safety |
+
+Audit total without the extra query: scene IDs are positive, so the count of
+scenes after cursor 0 is the whole library. The scan takes its total from that
+first page and requires `scanned + remaining = total` on every later page. A
+scene added later, or removed ahead of the cursor, breaks that equation
+immediately. A scene removed behind the cursor does not change `remaining`; it
+is caught by the verification pass, which starts again at cursor 0, must see
+the same total, and compares every row. Previously the separate total caught
+that one case during the scan instead of during verification; the audit still
+cannot complete with it undetected.
+
+**Fixture benchmark** (`npm run bench`: an in-process fixture server on
+loopback and a synthetic 240,800-row SQLite file; not production Stash, and
+loopback timings understate real network and resolver cost):
+
+| Operation | Baseline | Optimized | Change |
+|---|---:|---:|---:|
+| 500-scene cleanup preparation, requests | 500 | 25 | −95% |
+| 500-scene cleanup preparation, time | 192 ms | 39–43 ms | about −78% |
+| Audit pass over 2,500 scenes, count resolvers | 52 | 26 | −50% |
+| Approved mutation, response bytes | 664 | 35 | −95% |
+| Scene-card owner reads, inventory requests | 3 | 2 | −33% |
+| Startup, requests | 2 | 1 | −50% |
+| SQLite projection, median time | 569 ms | 495 ms | −13% |
+| SQLite projection, heap growth | +86 MB | +97 MB | no improvement |
+
+**SQLite findings.** Row hashing, not reading, dominates. Reusing the hash of
+tables that lose no rows gives the 13% above with byte-identical digests. Heap
+growth did not improve and varies run to run; full-table materialization is
+the cost, at roughly 0.4 KB of heap per row on the fixture. Deferred, because
+each needs its own equivalence proof against the cascade test before it can be
+trusted: hashing rows incrementally without retaining them, processing one
+table at a time, and SQL-level selection of affected rows. `databaseDigest()`
+has the same shape and was left alone.
+
+**Reviewed and left unchanged.** `LibraryInsights.measure()` sends four count
+queries concurrently and caches for 60 seconds. Combining them into one
+request would save three loopback round trips per minute at most, would not
+reduce the four database counts, and would turn four independent failures into
+one. Not changed.
+
+**Limits of the measurements.** No production Stash timings were taken. The
+monitor measures the companion's view of a request (send to parsed response),
+not resolver time inside Stash. Alias batches of different sizes are different
+documents and therefore different fingerprints.
+
 ## v0.13.1 tool execution journal and recovery
 
 Each tool call Claude requests gets one journal record in its turn

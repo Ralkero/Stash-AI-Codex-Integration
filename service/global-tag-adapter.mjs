@@ -27,8 +27,8 @@ async function files(root) {
   return result.sort();
 }
 export class GlobalTagAdapter {
-  constructor({ stash, store, sceneCleanup }) {
-    Object.assign(this, { stash, store, sceneCleanup });
+  constructor({ stash, store, sceneCleanup, monitor = null }) {
+    Object.assign(this, { stash, store, sceneCleanup, monitor });
     this.ownerAdapter = new TagCleanupAdapter(stash);
   }
   async seed() {
@@ -159,6 +159,10 @@ export class GlobalTagAdapter {
     return projectDatabase(
       seed.database,
       seed.tags.map((t) => t.id),
+      // Aggregate timings and memory only; never the path or any row.
+      this.monitor
+        ? { measure: (record) => this.monitor.projection(record) }
+        : undefined,
     );
   }
   digest(seed) {

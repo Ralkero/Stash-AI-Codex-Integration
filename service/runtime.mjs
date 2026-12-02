@@ -157,7 +157,7 @@ export class Runtime extends EventEmitter {
       }
     });
     const init = await this.call("initialize", {
-      clientInfo: { name: "stash_ai_command_center", version: "0.13.1" },
+      clientInfo: { name: "stash_ai_command_center", version: "0.13.2" },
       capabilities: { experimentalApi: true },
     });
     this.send({ method: "initialized" });

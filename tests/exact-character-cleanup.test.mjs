@@ -515,3 +515,82 @@ test("durable intent failure prevents owner write", async () => {
   assert.equal(f.writes.length, 0);
   assert.equal(f.engine.available, false);
 });
+
+// ---- batched preparation reads ------------------------------------------------
+
+test("preparation reads scenes in one batched call and reaches the same plan", async () => {
+  const single = await fixture(7);
+  const reference = await single.prepare();
+  const referenceRead = single.engine.read("owner", { planId: reference.id });
+
+  const f = await fixture(7);
+  let batchedCalls = 0,
+    singleCalls = 0;
+  const scene = f.adapter.scene;
+  f.adapter.scene = async (id) => {
+    singleCalls++;
+    return scene(id);
+  };
+  f.adapter.scenes = async (ids) => {
+    batchedCalls++;
+    const read = new Map();
+    for (const id of [...ids].reverse())
+      try {
+        read.set(id, { scene: await scene(id) });
+      } catch (error) {
+        read.set(id, { error });
+      }
+    return read;
+  };
+  const plan = await f.prepare();
+  assert.equal(batchedCalls, 1);
+  assert.equal(singleCalls, 0, "no per-scene request in the successful path");
+  assert.equal(f.writes.length, 0, "preparation never writes");
+  const read = f.engine.read("owner", { planId: plan.id });
+  assert.equal(plan.scenes, reference.scenes);
+  assert.equal(plan.relationships, reference.relationships);
+  assert.deepEqual(read.manifest.entries, referenceRead.manifest.entries);
+  assert.deepEqual(read.manifest.excluded, referenceRead.manifest.excluded);
+});
+test("batched preparation keeps each scene's own exclusion reason", async () => {
+  const outcomes = async (batched) => {
+    const f = await fixture(7);
+    f.scenes.splice(2, 1); // scene 12 no longer exists
+    f.scenes[3].updated_at = "edited"; // one source row is stale
+    const scene = f.adapter.scene;
+    f.adapter.scene = async (id) => {
+      if (id === "15") throw Error("STASH_UNAVAILABLE");
+      return scene(id);
+    };
+    if (batched)
+      f.adapter.scenes = async (ids) => {
+        const read = new Map();
+        for (const id of ids)
+          try {
+            read.set(id, { scene: await f.adapter.scene(id) });
+          } catch (error) {
+            read.set(id, { error });
+          }
+        return read;
+      };
+    const plan = await f.prepare();
+    const read = f.engine.read("owner", { planId: plan.id });
+    return {
+      entries: read.manifest.entries.map((e) => e.sceneId),
+      excluded: read.manifest.excluded.map((e) => [e.sceneId, e.reason]),
+    };
+  };
+  const before = await outcomes(false),
+    after = await outcomes(true);
+  assert.deepEqual(after, before);
+  assert.ok(
+    after.excluded.some(
+      ([id, reason]) => id === "12" && reason === "SCENE_NOT_FOUND",
+    ),
+  );
+  assert.ok(
+    after.excluded.some(([id]) => id === "15"),
+    "a failed read excludes only that scene",
+  );
+  assert.ok(after.entries.length >= 3, "valid scenes are still included");
+});

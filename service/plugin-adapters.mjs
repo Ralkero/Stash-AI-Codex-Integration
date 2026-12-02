@@ -1,3 +1,4 @@
+import { pluginInventory } from "./stash.mjs";
 import { object, check, id, integer } from "./validation.mjs";
 import { uniqueIds } from "./relationships.mjs";
 import {
@@ -159,9 +160,7 @@ export class PluginAdapters {
   async discover() {
     let installed = [];
     try {
-      const data = await this.bounded(
-        this.stash.query("{plugins{id version enabled}}"),
-      );
+      const data = await this.bounded(pluginInventory(this.stash));
       installed = list(data.plugins, 1000).filter(
         (p) =>
           p &&
@@ -311,11 +310,7 @@ export class PluginAdapters {
       // Recheck live version for every read. A cached discovery must never invoke
       // an unknown mode after an owner downgrade (legacy owners may default to tasks).
       const live = await this.bounded(
-        this.stash.query(
-          "{plugins{id version enabled}}",
-          {},
-          { timeoutMs: this.timeoutMs },
-        ),
+        pluginInventory(this.stash, { timeoutMs: this.timeoutMs }),
       );
       const owner = OWNERS[key];
       const current = live.plugins?.find((p) => p.id === owner.pluginId);

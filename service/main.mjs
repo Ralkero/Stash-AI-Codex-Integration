@@ -1,6 +1,5 @@
 import http from "node:http";
 import path from "node:path";
-import os from "node:os";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Store } from "./store.mjs";
@@ -44,12 +43,11 @@ import { searchCapabilities } from "./search-capabilities.mjs";
 import { object, string, check } from "./validation.mjs";
 import { attachWebSocket } from "./websocket.mjs";
 import { acquireInstance } from "./instance.mjs";
-export const VERSION = "0.13.1";
+import { stateDir as defaultStateDir } from "./state-dir.mjs";
+import { PerformanceMonitor } from "./performance.mjs";
+export const VERSION = "0.13.2";
 export async function createService({
-  stateDir = path.join(
-    process.env.LOCALAPPDATA || os.homedir(),
-    "StashAICommandCenter",
-  ),
+  stateDir = defaultStateDir(),
   runtimeFactory = (options) => new RuntimeRouter(options),
   claudeFactory = (options) =>
     new ClaudeRuntime({
@@ -106,9 +104,12 @@ export async function createService({
   await store.write("config.json", config);
   const auth = new Auth(store, config.origins, config.port);
   await auth.init();
+  // Aggregate request timings in memory only; reset when the companion stops.
+  const monitor = new PerformanceMonitor();
   const stash = new Stash({
     url: config.stashUrl,
     apiKey: config.stashApiKey || "",
+    monitor,
   });
   // Starts closed. Open only after the pinned runtime and Stash schema pass.
   const descriptors = new DescriptorTransactions(stash);
@@ -333,12 +334,11 @@ export async function createService({
             : codexState;
   const evaluateWrites = async () => {
     try {
-      const status = await stash.status();
-      stashReachable = status.reachable;
+      // One request for reachability and compatibility.
+      const startup = await stash.startupCheck();
+      stashReachable = startup.reachable;
       proposals.writesEnabled =
-        anyReady() &&
-        config.writesEnabled === true &&
-        (await stash.compatible());
+        anyReady() && config.writesEnabled === true && startup.compatible;
     } catch {
       lastError = "STASH_UNAVAILABLE";
     }
@@ -357,7 +357,12 @@ export async function createService({
   await tagCleanup.init();
   globalTagCleanup = new GlobalTagCleanup({
     store,
-    adapter: globalAdapterFactory({ stash, store, sceneCleanup: tagCleanup }),
+    adapter: globalAdapterFactory({
+      stash,
+      store,
+      sceneCleanup: tagCleanup,
+      monitor,
+    }),
     emit,
     canWrite: () =>
       proposals.writesEnabled &&
@@ -862,6 +867,12 @@ export async function createService({
                 model: c.model || null,
               }));
             break;
+          case "/diagnostics":
+            // Counts, timings and sizes only. No query text, variables, data,
+            // errors, credentials or paths exist in the monitor to return.
+            object(input, []);
+            result = monitor.summary();
+            break;
           case "/providers": {
             // Sanitized provider state only. Never a credential, never a proxy.
             object(input, ["action", "provider", "model"]);
@@ -1175,10 +1186,7 @@ if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  const stateDir = path.join(
-    process.env.LOCALAPPDATA || os.homedir(),
-    "StashAICommandCenter",
-  );
+  const stateDir = defaultStateDir();
   const release = await acquireInstance(stateDir);
   let app;
   try {

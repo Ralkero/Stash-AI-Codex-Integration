@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.13.2 — 2026-12-02
+
+- Linux support for the companion and plugin with Claude as the provider:
+  `linux/install.sh` (systemd user service, refuses to overwrite),
+  `linux/pair.sh` and `linux/configure-claude.sh`.
+- One shared state-directory rule. Windows is unchanged
+  (`%LOCALAPPDATA%\StashAICommandCenter`); other systems use
+  `$XDG_STATE_HOME/stash-ai-command-center`. `scripts/pairing.mjs` no longer
+  requires `LOCALAPPDATA`.
+- Interface messages name the Linux helpers alongside the Windows ones.
+- On Linux the API key is stored unencrypted in the owner-only state folder;
+  Windows continues to use DPAPI. Codex remains Windows-only.
+
+GraphQL and database performance (no safety, approval or recovery change):
+
+- In-memory performance monitor for every Stash GraphQL request and for the
+  SQLite projection, an authenticated `/diagnostics` operation, and a manual
+  **Performance diagnostics** panel in Advanced View. Aggregates only: no query
+  text, variables, data, errors, credentials or paths are held.
+- Exact Character Cleanup preparation reads scenes in aliased batches of 20
+  (two at a time) instead of one request per scene. A failed batch is re-read
+  scene by scene; per-scene outcomes and exclusion reasons are unchanged.
+- Full-library audit pages no longer ask for a second, separate total count.
+  The first page from cursor 0 establishes the total; the verification pass
+  establishes it again independently.
+- The approved `sceneUpdate` mutation returns only `id`. The independent
+  readback that verifies the write is unchanged.
+- Simultaneous plugin-inventory reads share one request (single-flight, not a
+  cache). Every later read is live.
+- Startup reads reachability and `SceneUpdateInput` compatibility in one
+  request instead of two.
+- SQLite projection: a table that loses no rows reuses its before-hash as its
+  after-hash instead of hashing the identical rows twice. Digests are
+  byte-identical to the previous implementation.
+- `npm run bench` runs a fixture benchmark of all of the above.
+
 ## 0.13.1 — 2026-12-02
 
 Reliability and recovery pass on the Claude provider. No architecture, tool

@@ -22,7 +22,7 @@ export const AUDITED_PLUGINS = Object.freeze({
   "scene-subtitle-importer": "0.2.0",
   "scene-title-overlay": "1.6.2",
   "scenes-default-sort": "1.0.0",
-  "stash-ai-command-center": "0.13.1",
+  "stash-ai-command-center": "0.13.2",
   "stash-custom-core": "0.1.0",
   "stash-granular-volume": "1.0.1",
   "stash-image-slideshow": "0.6.0",
@@ -76,7 +76,7 @@ export class TagCleanupAdapter {
       "CLEANUP_PLUGIN_DEPENDENCY_UNTESTED",
     );
     return {
-      serviceVersion: "0.13.1",
+      serviceVersion: "0.13.2",
       toolContract: 10,
       runtimeVersion: TESTED_RUNTIME,
       native: r.version,
@@ -92,7 +92,7 @@ export class TagCleanupAdapter {
   async page(after = 0) {
     integer(after, 0, 2147483647);
     const r = await this.stash.query(
-      'query($after:Int!){findScenes(scene_filter:{id:{value:$after,modifier:GREATER_THAN}},filter:{per_page:100,sort:"id",direction:ASC}){count scenes{id updated_at tags{id} studio{id} groups{group{id}}}} total:findScenes(filter:{per_page:0}){count}}',
+      'query($after:Int!){findScenes(scene_filter:{id:{value:$after,modifier:GREATER_THAN}},filter:{per_page:100,sort:"id",direction:ASC}){count scenes{id updated_at tags{id} studio{id} groups{group{id}}}}}',
       { after },
     );
     check(r.findScenes.scenes.length <= LIMITS.page, "AUDIT_PAGE_INVALID");
@@ -111,8 +111,10 @@ export class TagCleanupAdapter {
       );
       previous = Number(row.id);
     }
-    integer(r.total.count, 0, 2147483647);
-    return { rows, total: r.total.count, remaining: r.findScenes.count };
+    // `remaining` counts scenes after the cursor. Scene IDs are positive, so
+    // at cursor 0 it is the whole library: no separate total query is needed.
+    integer(r.findScenes.count, 0, 2147483647);
+    return { rows, remaining: r.findScenes.count };
   }
   async catalog(kind) {
     check(["studios", "groups"].includes(kind));

@@ -15,17 +15,34 @@ const DETAIL =
 const AUDIT =
   DETAIL +
   " created_at date code director urls organized o_counter play_count play_duration last_played_at resume_time custom_fields galleries{id} stash_ids{endpoint stash_id}";
+const REQUIRED_INPUT_FIELDS = [
+  "id",
+  "title",
+  "details",
+  "rating100",
+  "tag_ids",
+  "studio_id",
+  "groups",
+];
 const ENTITY = {
   tags: ["findTags", "TagFilterType", "tag_filter"],
   studios: ["findStudios", "StudioFilterType", "studio_filter"],
   groups: ["findGroups", "GroupFilterType", "group_filter"],
   performers: ["findPerformers", "PerformerFilterType", "performer_filter"],
 };
+const INVENTORY = "{plugins{id version enabled}}";
+// Live plugin inventory. Works with any object that has query(); a real Stash
+// client additionally shares one request between simultaneous callers.
+export const pluginInventory = (stash, options) =>
+  typeof stash.pluginInventory === "function"
+    ? stash.pluginInventory(options)
+    : stash.query(INVENTORY, {}, options);
 export class Stash {
   constructor({
     url = "http://localhost:9999/graphql",
     apiKey = "",
     fetchImpl = fetch,
+    monitor = null,
   } = {}) {
     const u = new URL(url);
     check(
@@ -34,23 +51,69 @@ export class Stash {
       "STASH_NOT_LOCAL",
     );
     check(!u.username && !u.password && !u.search && !u.hash, "INVALID_CONFIG");
-    Object.assign(this, { url, apiKey, fetchImpl });
+    Object.assign(this, { url, apiKey, fetchImpl, monitor });
   }
   async query(query, variables = {}, { timeoutMs = 12000 } = {}) {
-    const r = await this.fetchImpl(this.url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(this.apiKey ? { ApiKey: this.apiKey } : {}),
-      },
-      body: JSON.stringify({ query, variables }),
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: "error",
-    });
-    if (!r.ok) throw Error("STASH_UNAVAILABLE");
-    const j = await r.json();
-    if (j.errors || !j.data) throw Error("STASH_QUERY_FAILED");
-    return j.data;
+    const body = JSON.stringify({ query, variables });
+    // Aggregate timing only. The monitor never receives variables or data.
+    const done = this.monitor?.begin(query, Buffer.byteLength(body));
+    let responseBytes = null;
+    try {
+      const r = await this.fetchImpl(this.url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(this.apiKey ? { ApiKey: this.apiKey } : {}),
+        },
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
+        redirect: "error",
+      });
+      if (!r.ok) throw Error("STASH_UNAVAILABLE");
+      let j;
+      if (this.monitor && typeof r.text === "function") {
+        // The body is read once either way; its exact size comes for free.
+        const text = await r.text();
+        responseBytes = Buffer.byteLength(text);
+        j = JSON.parse(text);
+      } else j = await r.json();
+      if (j.errors || !j.data) throw Error("STASH_QUERY_FAILED");
+      done?.({ ok: true, responseBytes });
+      return j.data;
+    } catch (error) {
+      done?.({
+        ok: false,
+        timeout: error?.name === "TimeoutError",
+        responseBytes,
+      });
+      throw error;
+    }
+  }
+  // Single-flight, not a cache: callers that overlap in time share one
+  // request, and the entry is dropped the moment it settles, success or
+  // failure. A later caller always performs its own live read.
+  pluginInventory(options) {
+    if (!this.inventoryFlight) {
+      const flight = this.query(INVENTORY, {}, options).finally(() => {
+        if (this.inventoryFlight === flight) this.inventoryFlight = null;
+      });
+      this.inventoryFlight = flight;
+    }
+    return this.inventoryFlight;
+  }
+  // Startup only: reachability and SceneUpdateInput compatibility in one
+  // request. Not a substitute for the live checks made before a write.
+  async startupCheck() {
+    const r = await this.query(
+      '{version{version hash} __type(name:"SceneUpdateInput"){inputFields{name}}}',
+    );
+    const names = r.__type?.inputFields?.map((f) => f.name) || [];
+    return {
+      reachable: true,
+      version: r.version?.version ?? null,
+      fork: r.version?.hash ?? null,
+      compatible: REQUIRED_INPUT_FIELDS.every((n) => names.includes(n)),
+    };
   }
   async status() {
     const r = await this.query(
@@ -69,15 +132,7 @@ export class Stash {
       '{__type(name:"SceneUpdateInput"){inputFields{name}}}',
     );
     const names = r.__type?.inputFields.map((f) => f.name) || [];
-    return [
-      "id",
-      "title",
-      "details",
-      "rating100",
-      "tag_ids",
-      "studio_id",
-      "groups",
-    ].every((n) => names.includes(n));
+    return REQUIRED_INPUT_FIELDS.every((n) => names.includes(n));
   }
   async getScene(args) {
     object(args, ["id", "includeDetails"]);
@@ -371,9 +426,11 @@ export class Stash {
           integer(g.scene_index, -2147483648, 2147483647);
       }
     }
+    // The caller verifies the write with an independent readback, so the
+    // mutation returns only the identifier, not the expanded scene.
     return (
       await this.query(
-        `mutation($input:SceneUpdateInput!){sceneUpdate(input:$input){${DETAIL}}}`,
+        "mutation($input:SceneUpdateInput!){sceneUpdate(input:$input){id}}",
         { input },
       )
     ).sceneUpdate;

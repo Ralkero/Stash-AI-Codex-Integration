@@ -8,7 +8,7 @@ chat-first interface for read-only library exploration, rich scene results,
 guided review, and narrowly bounded metadata proposals that require explicit
 approval in Stash before any write.
 
-Current tracked release: **0.13.1**.
+Current tracked release: **0.13.2**.
 
 [Exact-Manifest Character Tag Cleanup](docs/EXACT-CHARACTER-CLEANUP.md) adds a
 separate UI-only, single-approval removal workflow with immutable scope,
@@ -43,7 +43,7 @@ deployment.
 
 ## Requirements
 
-- Windows
+- Windows, or Linux with a systemd user session (Claude only on Linux)
 - Node.js 22 or newer
 - Stash `v0.31.1-native-audio.12` with hash `navigation-lifecycle-v12`
 - At least one AI provider:
@@ -78,6 +78,38 @@ After installation:
 
 The companion listens on `127.0.0.1:9998`; Stash remains responsible for its own
 native playback, library database, and media files.
+
+## Linux installation
+
+Linux runs the companion as a systemd user service. Codex is Windows-only, so
+on Linux the Codex provider reports unavailable and Claude is the provider.
+
+```bash
+git clone https://github.com/Ralkero/Stash-AI-Codex-Integration.git
+cd Stash-AI-Codex-Integration
+npm ci
+npm test
+./linux/install.sh
+```
+
+The installer copies the companion to
+`~/.local/share/stash-ai-command-center/app`, the plugin to
+`~/.stash/plugins/stash-ai-command-center`, and enables the
+`stash-ai-command-center` user service. It refuses to overwrite an existing
+installation. Set `STASH_PLUGINS_DIR` or `STASH_GRAPHQL_URL` if yours differ.
+
+Then, from `~/.local/share/stash-ai-command-center/app/linux`:
+
+1. `./pair.sh` prints a one-use pairing code. Enter it at `/plugins/stash-ai`.
+2. `./configure-claude.sh` stores the Anthropic API key from a hidden prompt
+   (`--remove` deletes it). Then choose **Refresh models** in Advanced View.
+
+State lives in `~/.local/state/stash-ai-command-center` (or `$XDG_STATE_HOME`).
+There is no DPAPI on Linux: the key is stored unencrypted in that folder, which
+is readable only by your user. Anything running as your user can read it.
+
+Useful commands: `systemctl --user status stash-ai-command-center`,
+`journalctl --user -u stash-ai-command-center`.
 
 ## Using Claude
 
@@ -126,7 +158,7 @@ switches a conversation, or a new chat, to the other provider on its own.
 
 ## Updating an existing installation
 
-The installer refuses to overwrite. To update to 0.13.1:
+The installer refuses to overwrite. To update to 0.13.2:
 
 1. Run `%LOCALAPPDATA%\StashAICommandCenter\app\windows\Stop.ps1`.
 2. Back up, then move aside, `%LOCALAPPDATA%\StashAICommandCenter\app` and
@@ -139,6 +171,15 @@ The installer refuses to overwrite. To update to 0.13.1:
 
 Existing Codex conversations, their storage origins and tool catalogs are not
 rewritten by the update.
+
+## Performance diagnostics
+
+Advanced View has a **Performance diagnostics** section. Choose **Refresh
+diagnostics** to see how many requests the companion has made to Stash since it
+started, with average, p95 and maximum times per kind of request. It records
+counts and timings only, never query text or library data, and it never
+refreshes on its own. `npm run bench` runs the fixture benchmark described in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Development
 

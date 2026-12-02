@@ -1,9 +1,7 @@
-import path from "node:path";
+import { stateDir } from "../service/state-dir.mjs";
 import { randomBytes } from "node:crypto";
 import { Store } from "../service/store.mjs";
-const store = new Store(
-  path.join(process.env.LOCALAPPDATA, "StashAICommandCenter"),
-);
+const store = new Store(stateDir());
 await store.init();
 const state = await store.read("auth.json", { schema: 1, pairings: [] });
 state.pairCode = randomBytes(32).toString("base64url");

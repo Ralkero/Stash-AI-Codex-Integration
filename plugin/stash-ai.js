@@ -9,7 +9,7 @@
   const KEY = "stash.aiCommandCenter.pairing.v1",
     LAST = "stash.aiCommandCenter.lastThread.v1";
   let lastStatus = {
-    version: "0.13.1",
+    version: "0.13.2",
     runtimeState: "not_connected",
     authenticated: false,
     stashReachable: false,
@@ -59,9 +59,10 @@
       "That descriptor is unknown or not externally editable. Resolve an owner definition first.",
     COMPENSATION_STALE:
       "Metadata changed after the verified result. Automatic compensation is unsafe; inspect and prepare a new correction.",
-    AUTH_REQUIRED: "Pair this browser again using the local companion setup.",
+    AUTH_REQUIRED:
+      "This browser's saved pairing is no longer valid. Open Advanced View, choose Disconnect browser, then enter a new pairing code.",
     PAIR_DENIED:
-      "Pairing code is invalid, used, or expired. Open Pair.ps1 for a new code.",
+      "Pairing code is invalid, used, or expired. Run the pairing helper again for a new code (Pair.ps1 on Windows, linux/pair.sh on Linux).",
     WRITES_DISABLED:
       "Writes are disabled by configuration or runtime safety checks; previews remain read-only.",
     BUSY: "Another conversation is working. Wait or cancel it first.",
@@ -70,11 +71,11 @@
     CODEX_NOT_READY:
       "Codex is unavailable or needs login. Check the companion status, or choose Claude in Advanced View.",
     CLAUDE_NOT_CONFIGURED:
-      "Claude has no API key yet. Run Configure-Claude.ps1 from the installed companion folder, then use Refresh models in Advanced View. The key is never entered in this page.",
+      "Claude has no API key yet. Run Configure-Claude.ps1 (Windows) or linux/configure-claude.sh (Linux) from the installed companion folder, then use Refresh models in Advanced View. The key is never entered in this page.",
     CLAUDE_AUTH_FAILED:
-      "Anthropic rejected the stored API key. Run Configure-Claude.ps1 to replace it, then Refresh models.",
+      "Anthropic rejected the stored API key. Run the Claude key helper again to replace it, then Refresh models.",
     CLAUDE_CREDENTIAL_UNREADABLE:
-      "The stored Claude API key cannot be read by this Windows account. Run Configure-Claude.ps1 again.",
+      "The stored Claude API key cannot be read by this account. Run the Claude key helper again.",
     CLAUDE_PERMISSION_DENIED:
       "This Anthropic API key is not permitted to use that model or operation.",
     CLAUDE_BILLING:
@@ -149,6 +150,7 @@
       [collectionContext, setCollectionContext] = R.useState(null),
       [status, setStatus] = R.useState(lastStatus),
       [providers, setProviders] = R.useState(null),
+      [diagnostics, setDiagnostics] = R.useState(null),
       [activity, setActivity] = R.useState("Connecting"),
       [busy, setBusy] = R.useState(false),
       [error, setError] = R.useState(""),
@@ -803,6 +805,90 @@
             "Applies to new conversations only. An existing conversation keeps its provider and model, and a provider error is never answered by switching to the other one.",
           ),
         ),
+      advanced &&
+        token &&
+        h(
+          "details",
+          { className: "stash-ai-diagnostics" },
+          h("summary", null, "Performance diagnostics"),
+          h(
+            "div",
+            { className: "stash-ai-toolbar" },
+            // Manual only. Nothing here polls.
+            button("Refresh diagnostics", async () =>
+              setDiagnostics(await request("/diagnostics")),
+            ),
+            h(
+              "span",
+              { className: "stash-ai-muted" },
+              diagnostics?.graphql
+                ? `${diagnostics.graphql.total} Stash requests since the companion started · ${diagnostics.graphql.inFlight} in flight · ${diagnostics.graphql.failed} failed · ${diagnostics.graphql.timeouts} timed out`
+                : "Not loaded. Counts and timings only; no query text or library data is recorded.",
+            ),
+          ),
+          diagnostics?.graphql?.queries?.length
+            ? h(
+                "table",
+                { className: "stash-ai-diagnostics-table" },
+                h(
+                  "thead",
+                  null,
+                  h(
+                    "tr",
+                    null,
+                    [
+                      "Operation",
+                      "ID",
+                      "Count",
+                      "Avg ms",
+                      "p95 ms",
+                      "Max ms",
+                      "Failed",
+                      "Avg request",
+                      "Avg response",
+                    ].map((label) => h("th", { key: label }, label)),
+                  ),
+                ),
+                h(
+                  "tbody",
+                  null,
+                  diagnostics.graphql.queries.slice(0, 25).map((q) =>
+                    h(
+                      "tr",
+                      { key: q.fingerprint },
+                      [
+                        q.operation,
+                        q.fingerprint.slice(0, 8),
+                        q.count,
+                        q.averageMs,
+                        q.p95Ms,
+                        q.maxMs,
+                        q.failed,
+                        q.averageRequestBytes + " B",
+                        q.averageResponseBytes === null
+                          ? "unavailable"
+                          : q.averageResponseBytes + " B",
+                      ].map((value, i) => h("td", { key: i }, String(value))),
+                    ),
+                  ),
+                ),
+              )
+            : diagnostics?.graphql &&
+                h("p", null, "No Stash requests have been made yet."),
+          diagnostics?.graphql &&
+            h(
+              "p",
+              { className: "stash-ai-muted" },
+              `p95 is the 95th percentile of the most recent ${diagnostics.sampleWindow} requests of each kind, not of all time. Up to ${diagnostics.fingerprintLimit} kinds are tracked separately.`,
+            ),
+          (diagnostics?.sqlite?.projections || []).map((p, i) =>
+            h(
+              "p",
+              { key: i },
+              `SQLite projection (${p.outcome}): ${p.durationMs} ms · ${p.totalRows} rows in ${p.tables.length} tables · heap ${Math.round((p.heapAfterBytes - p.heapBeforeBytes) / 1048576)} MB · RSS ${Math.round((p.rssAfterBytes - p.rssBeforeBytes) / 1048576)} MB · slowest table ${[...p.tables].sort((a, b) => b.readMs - a.readMs)[0]?.table || "none"}`,
+            ),
+          ),
+        ),
       error &&
         h(
           "div",
@@ -818,7 +904,7 @@
             h(
               "p",
               null,
-              "Run Pair.ps1 from the installed companion folder. Enter its single-use code here. No ChatGPT password, Anthropic API key or Stash API key is ever entered in this page.",
+              "Run the pairing helper from the installed companion folder (Pair.ps1 on Windows, linux/pair.sh on Linux). Enter its single-use code here. No ChatGPT password, Anthropic API key or Stash API key is ever entered in this page.",
             ),
             h(
               "label",
@@ -876,9 +962,15 @@
                 ),
               advanced &&
                 button("Disconnect browser", async () => {
-                  await request("/unpair");
-                  safeStorage.set(KEY, "");
-                  setToken("");
+                  // Always forget the saved pairing locally, even when the
+                  // companion no longer recognizes it and refuses the call.
+                  try {
+                    await request("/unpair");
+                  } catch {
+                  } finally {
+                    safeStorage.set(KEY, "");
+                    setToken("");
+                  }
                 }),
             ),
             scene &&
@@ -1428,7 +1520,7 @@
     },
   ]);
   window.StashAICommandCenter = {
-    version: "0.13.1",
+    version: "0.13.2",
     apiVersion: 1,
     route,
     status: () => ({
@@ -1452,7 +1544,7 @@
         id: "ai-command-center",
         apiVersion: 1,
         pluginId: "stash-ai-command-center",
-        version: "0.13.1",
+        version: "0.13.2",
         schemaVersion: 10,
         api: window.StashAICommandCenter,
       });
