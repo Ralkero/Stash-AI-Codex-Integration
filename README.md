@@ -49,8 +49,9 @@ deployment.
 - At least one AI provider:
   - an Anthropic API key for Claude (no other software needed), or
   - the Codex desktop app with an authenticated local App Server runtime
-- The companion plugin versions listed in `service/tag-cleanup-adapter.mjs` for
-  guarded bulk-maintenance features
+- The plugin versions in the `scene-tag-cleanup` environment of
+  [`compatibility/registry.json`](compatibility/registry.json) for guarded
+  bulk-maintenance features (see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md))
 
 Compatibility checks fail closed when the tested Stash or owner-plugin contract
 does not match. The ordinary read-only chat surface remains separate from guarded
@@ -174,6 +175,15 @@ The installer refuses to overwrite. To update to 0.13.2:
 
 Existing Codex conversations, their storage origins and tool catalogs are not
 rewritten by the update.
+
+## Plugin compatibility
+
+Which plugin, Stash and runtime versions the companion accepts, and what each
+acceptance rests on, is recorded in one place:
+[`compatibility/registry.json`](compatibility/registry.json), explained with a
+matrix in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Run
+`npm run compatibility:check` for the current report, or add
+`-- --installed ~/.stash/plugins` to compare an installation.
 
 ## Performance diagnostics
 

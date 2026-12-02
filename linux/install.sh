@@ -24,7 +24,7 @@ node_bin="$(command -v node)" || { echo "Node.js 22 or newer is required." >&2; 
 "$node_bin" "$source_root/scripts/check.mjs"
 
 mkdir -p "$app_root" "$plugin_root" "$unit_dir"
-for name in service scripts linux package.json package-lock.json node_modules; do
+for name in service scripts linux compatibility package.json package-lock.json node_modules; do
   cp -a "$source_root/$name" "$app_root/"
 done
 cp -a "$source_root/plugin/." "$plugin_root/"

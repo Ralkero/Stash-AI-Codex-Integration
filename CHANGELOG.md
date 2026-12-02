@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased — compatibility foundation
+
+- `compatibility/registry.json`: one machine-readable record of every plugin,
+  Stash and runtime implementation the family has verified, every owner version
+  the companion accepts, the owner operations and envelope constants, the
+  cleanup installation audit, and what is unresolved. Published, audited and
+  installed versions are kept separate; installed state is never stored.
+- Every runtime gate (owner reads, descriptor transactions, cleanup owner and
+  environment, startup write eligibility, Codex pin) now reads the registry
+  through `service/compatibility.mjs`. Answers are identical to the previous
+  hard-coded tables, proven by a regression test over the old tables. An
+  invalid or missing registry stops the companion at start.
+- Owner operation calls pass the plugin ID as a GraphQL variable.
+- Executable contract tests: the 0.9.20 descriptor-transaction and 0.9.21 and
+  0.9.22 Character owner fixtures run through the companion's real adapters;
+  Variant Sets' real Session Queue call runs against the real published Session
+  Queue; the companion's GraphQL needs are checked against the published
+  native-audio schema.
+- `npm run compatibility:check` (offline report, `--installed`, `--strict`) and
+  `npm run compatibility:fetch` (opt-in download of pinned public sources).
+- Both installers deploy `compatibility/`. CI fetches the pinned sources and
+  runs the check in strict mode.
+- No owner version was added to or removed from any gate. The version stays
+  0.13.2, so frozen cleanup plan environments remain valid.
+
 ## 0.13.2 — 2026-12-02
 
 - Linux support for the companion and plugin with Claude as the provider:

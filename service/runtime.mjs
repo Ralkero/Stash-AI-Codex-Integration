@@ -1,3 +1,4 @@
+import { contract, implementation } from "./compatibility.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
@@ -11,13 +12,14 @@ import {
 } from "./runtime-home.mjs";
 
 // Version-gated until a new installed protocol has passed the isolation tests.
-export const TESTED_RUNTIME = "0.163.0-alpha.11";
-const LOCK = {
-  "codex.exe":
-    "00c0f1e4099246fddcd67ec620ca8ed50827c7d70e113b7224f7a2933cf2d67c",
-  "codex-code-mode-host.exe":
-    "08f5c6131da89af9b3def059399caa9cd8dd9e54d6f9ee5f824223369cc40eb3",
-};
+// The version and binary hashes come from the compatibility registry
+// (contract companion.codex-runtime).
+const CODEX = implementation(
+  "codex-app-server",
+  contract("companion.codex-runtime").baselineVersion,
+);
+export const TESTED_RUNTIME = CODEX.version;
+const LOCK = CODEX.binaryHashes;
 async function verifyRuntime(exe) {
   const resolved = path.isAbsolute(exe)
     ? exe

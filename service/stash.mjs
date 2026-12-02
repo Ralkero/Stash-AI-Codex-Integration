@@ -1,3 +1,4 @@
+import { contract } from "./compatibility.mjs";
 import {
   object,
   string,
@@ -15,15 +16,10 @@ const DETAIL =
 const AUDIT =
   DETAIL +
   " created_at date code director urls organized o_counter play_count play_duration last_played_at resume_time custom_fields galleries{id} stash_ids{endpoint stash_id}";
-const REQUIRED_INPUT_FIELDS = [
-  "id",
-  "title",
-  "details",
-  "rating100",
-  "tag_ids",
-  "studio_id",
-  "groups",
-];
+// The SceneUpdateInput fields a write needs, from the compatibility registry
+// (contract companion.stash-graphql).
+const REQUIRED_INPUT_FIELDS = contract("companion.stash-graphql")
+  .startupRequires.sceneUpdateInput;
 const ENTITY = {
   tags: ["findTags", "TagFilterType", "tag_filter"],
   studios: ["findStudios", "StudioFilterType", "studio_filter"],

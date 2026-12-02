@@ -1,5 +1,17 @@
 # Security boundary
 
+## Compatibility registry
+
+The registry centralises approval; it does not widen it. Every gate it
+replaced answers exactly as before, an unknown version is rejected, and an
+unreadable or invalid registry stops the companion rather than opening a gate.
+The registry is a tracked file inside the installed application, readable and
+writable only like the rest of that code: anyone who can edit it could already
+edit the gates it replaced. `compatibility:check` reads installation folders
+only when asked and never records what it finds. `compatibility:fetch` is the
+only networked step, downloads only hash-pinned public files and runs only when
+invoked.
+
 ## v0.13.2 diagnostics privacy
 
 `/diagnostics` is an authenticated operation like every other and returns

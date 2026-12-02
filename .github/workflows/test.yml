@@ -17,5 +17,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Pinned, hash-verified public provider sources for the contract tests.
+      - run: npm run compatibility:fetch
       - run: npm test
       - run: npm run check
+      - run: npm run compatibility:check -- --strict

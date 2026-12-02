@@ -1,4 +1,5 @@
 import { pluginInventory } from "./stash.mjs";
+import { contract, accepts } from "./compatibility.mjs";
 import { object, check, id, integer } from "./validation.mjs";
 import { uniqueIds } from "./relationships.mjs";
 import {
@@ -7,58 +8,30 @@ import {
 } from "./character-explanations.mjs";
 
 // Exact owner versions are deliberate compatibility gates, not optimistic ranges.
-// None of these operation names or plugin IDs can be supplied by the model.
-const OWNERS = {
-  descriptors: {
-    pluginId: "scene-auto-tagger",
-    version: "0.9.20",
-    compatibleVersions: [
-      "0.9.20",
-      "0.9.21",
-      "0.9.22",
-      "0.9.23",
-      "0.9.24",
-      "0.9.25",
-      "0.9.26",
-      "0.9.27",
-      "0.9.28",
-    ],
-    mode: "ai_read_v1",
-    tool: "read_descriptor_review",
-  },
-  characters: {
-    pluginId: "scene-auto-tagger",
-    version: "0.9.21",
-    compatibleVersions: [
-      "0.9.21",
-      "0.9.22",
-      "0.9.23",
-      "0.9.24",
-      "0.9.25",
-      "0.9.26",
-      "0.9.27",
-      "0.9.28",
-    ],
-    mode: "character_identity_v1",
-    tool: "get_scene_characters",
-  },
-  variants: {
-    pluginId: "scene-metadata-variants-v1",
-    version: "0.5.27",
-    mode: "ai_read_v1",
-    tool: "read_variant_family",
-  },
-  preferences: {
-    pluginId: "scene-preferences",
-    version: "0.3.1",
-    mode: "preferences_get",
-    tool: "read_scene_preferences",
-  },
+// They, the plugin IDs and the operation modes all come from the compatibility
+// registry; none of them can be supplied by the model.
+const owner = (contractId, tool) => {
+  const c = contract(contractId);
+  return Object.freeze({
+    contract: contractId,
+    pluginId: c.interface.pluginId,
+    version: c.baselineVersion,
+    compatibleVersions: c.approvedVersions,
+    mode: c.interface.mode,
+    apiVersion: c.apiVersion,
+    envelope: c.envelope,
+    tool,
+  });
 };
+const OWNERS = Object.freeze({
+  descriptors: owner("auto-tagger.descriptor-review", "read_descriptor_review"),
+  characters: owner("auto-tagger.character-scenes", "get_scene_characters"),
+  variants: owner("variants.family-read", "read_variant_family"),
+  preferences: owner("preferences.scene-read", "read_scene_preferences"),
+});
 const OPERATION =
   "mutation StashAIOwnerRead($plugin_id:ID!,$args:Map){runPluginOperation(plugin_id:$plugin_id,args:$args)}";
-const compatible = (owner, version) =>
-  (owner.compatibleVersions || [owner.version]).includes(version);
+const compatible = (owner, version) => accepts(owner.contract, version);
 const boundedText = (v, max = 300) => {
   check(typeof v === "string" && v.length <= max, "OWNER_MALFORMED");
   return v;
@@ -119,24 +92,20 @@ export class PluginAdapters {
         JSON.stringify(result).length <= 65536,
       "OWNER_MALFORMED",
     );
-    if (key === "preferences") check(result.ok === true, "OWNER_MALFORMED");
+    if (key === "preferences")
+      check(result.ok === owner.envelope.ok, "OWNER_MALFORMED");
     else {
       check(
-        result.apiVersion === 1 &&
+        result.apiVersion === owner.apiVersion &&
           result.owner === owner.pluginId &&
           result.ownerVersion === expectedVersion &&
-          result.readOnly === true,
+          result.readOnly === owner.envelope.readOnly,
         "OWNER_INCOMPATIBLE",
       );
       timestamp(result.observedAt);
-      if (key === "characters")
-        check(
-          result.authority === "explicit-character-rules-v1" &&
-            result.taxonomyComplete === false &&
-            result.maxScenes === 20 &&
-            result.maxTagsPerScene === 100,
-          "OWNER_INCOMPATIBLE",
-        );
+      // Every other contract-declared constant must match exactly.
+      for (const [field, value] of Object.entries(owner.envelope))
+        check(result[field] === value, "OWNER_INCOMPATIBLE");
     }
     return result;
   }

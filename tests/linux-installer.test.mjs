@@ -104,6 +104,10 @@ test(
       assert.ok(await s.exists(path.join(s.paths.app, "service/main.mjs")));
       assert.ok(await s.exists(path.join(s.paths.app, "linux/pair.sh")));
       assert.ok(await s.exists(path.join(s.paths.app, "node_modules/ws")));
+      // The companion refuses to start without its compatibility registry.
+      assert.ok(
+        await s.exists(path.join(s.paths.app, "compatibility/registry.json")),
+      );
       assert.ok(await s.exists(path.join(s.paths.plugin, "stash-ai.js")));
       assert.ok(
         await s.exists(path.join(s.paths.plugin, "assets/stash-ai.png")),

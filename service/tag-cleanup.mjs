@@ -1,3 +1,4 @@
+import { accepts } from "./compatibility.mjs";
 import { randomUUID, randomBytes } from "node:crypto";
 import { check, object, choice, integer, id } from "./validation.mjs";
 import {
@@ -255,9 +256,7 @@ export class TagCleanup {
       noGlobalTagDeletion: true,
       noSceneDeletion: true,
       recurrencePrevention:
-        ["0.9.24", "0.9.25", "0.9.26", "0.9.27", "0.9.28"].includes(
-          p.manifest.environment.owner,
-        ) &&
+        accepts("auto-tagger.character-tags", p.manifest.environment.owner) &&
         p.manifest.tags.every(
           (t) =>
             t.eligible && RECURRENCE_PROTECTED_TAGS[t.tag.id] === t.tag.name,
@@ -574,9 +573,7 @@ export class TagCleanup {
     // Presentation-only correction for an early .11.1 explanation. Never mutate
     // saved audit evidence or frozen manifests to repair display text.
     if (
-      ["0.9.24", "0.9.25", "0.9.26", "0.9.27", "0.9.28"].includes(
-        a.environment.owner,
-      ) &&
+      accepts("auto-tagger.character-tags", a.environment.owner) &&
       t.eligible &&
       t.category === "confirmed-non-character" &&
       RECURRENCE_PROTECTED_TAGS[t.tag.id] === t.tag.name

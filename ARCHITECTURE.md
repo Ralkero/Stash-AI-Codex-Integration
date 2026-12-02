@@ -1,5 +1,16 @@
 # Ownership and extension contracts
 
+## Compatibility registry
+
+Owner version gates, owner operation identifiers, envelope constants, the
+cleanup installation audit, the startup schema requirement and the Codex pin
+live in `compatibility/registry.json`, loaded and validated once by
+`service/compatibility.mjs`. Code asks `accepts(contract, version)`, which is
+an exact list lookup. Contract tests in `tests/contract-*.test.mjs` execute
+provider implementations identified by hash. See
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the matrix, the statuses
+and the approval process.
+
 ## v0.13.2 GraphQL and database performance
 
 **Diagnostics.** `service/performance.mjs` counts every `Stash.query()` call:

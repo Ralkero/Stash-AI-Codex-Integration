@@ -8,36 +8,23 @@ import {
   RECURRENCE_PROTECTED_TAGS,
 } from "./tag-cleanup-policy.mjs";
 import { TESTED_RUNTIME } from "./runtime.mjs";
-// Installation-specific dependency audit. New/upgraded enabled plugins require
-// review before this destructive workflow is usable; names alone are not trust.
-export const AUDITED_PLUGINS = Object.freeze({
-  CommunityScriptsUILibrary: "1.0.0",
-  stats: "1.1",
-  "custom-stash-diagnostics": "0.2.5",
-  "embedded-audio-metadata": "0.1.2",
-  "scene-auto-tagger": "0.9.24",
-  "scene-filename-editor": "0.1.0",
-  "scene-metadata-variants-v1": "0.5.27",
-  "scene-preferences": "0.3.1",
-  "scene-subtitle-importer": "0.2.0",
-  "scene-title-overlay": "1.6.2",
-  "scenes-default-sort": "1.0.0",
-  "stash-ai-command-center": "0.13.2",
-  "stash-custom-core": "0.1.0",
-  "stash-granular-volume": "1.0.1",
-  "stash-image-slideshow": "0.6.0",
-  "stash-library-health": "0.1.3",
-  "stash-media-inbox": "0.1.3",
-  "stash-more-like-this": "0.1.1",
-  "stash-quick-tasks": "0.3.1",
-  "stash-review-center": "0.1.4",
-  "stash-root-redirect": "1.0.0",
-  "stash-session-queue": "1.8.5",
-  "stash-shortcut-manager": "0.1.3",
-  "stash-toolbar-order": "0.1.0",
-  "stash-video-enhancer": "1.2.1",
-  "stash-vocabulary-labels": "1.0.1",
-});
+import {
+  COMPANION_VERSION,
+  accepts,
+  contract,
+  environment,
+} from "./compatibility.mjs";
+// Installation-specific dependency audit, from the compatibility registry
+// (environment scene-tag-cleanup). New/upgraded enabled plugins require review
+// before this destructive workflow is usable; names alone are not trust.
+const CLEANUP = environment("scene-tag-cleanup");
+const TAGS = contract(CLEANUP.ownerContract);
+const ALLOWED = CLEANUP.enabledPluginAllowlist;
+// Plugin ID -> the audited baseline version (first listed). Kept in its
+// historical shape for callers; the gate itself checks the full lists.
+export const AUDITED_PLUGINS = Object.freeze(
+  Object.fromEntries(Object.entries(ALLOWED).map(([id, v]) => [id, v[0]])),
+);
 export class TagCleanupAdapter {
   constructor(stash) {
     this.stash = stash;
@@ -50,14 +37,14 @@ export class TagCleanupAdapter {
       r.plugins.map((p) => [p.id, p.version]),
     );
     check(
-      r.version.version === "v0.31.1-native-audio.12" &&
-        r.version.hash === "navigation-lifecycle-v12",
+      r.version?.version === CLEANUP.stash.version &&
+        r.version?.hash === CLEANUP.stash.hash,
       "CLEANUP_NATIVE_UNTESTED",
     );
     check(
-      ["0.9.24", "0.9.25", "0.9.26", "0.9.27", "0.9.28"].includes(
-        versions["scene-auto-tagger"],
-      ) && versions["scene-metadata-variants-v1"] === "0.5.27",
+      Object.entries(CLEANUP.requiredPlugins).every(([pid, allowed]) =>
+        allowed.includes(versions[pid]),
+      ),
       "CLEANUP_OWNER_UNTESTED",
     );
     check(
@@ -65,18 +52,14 @@ export class TagCleanupAdapter {
         (p) =>
           typeof p.enabled === "boolean" &&
           (!p.enabled ||
-            (Object.hasOwn(AUDITED_PLUGINS, p.id) &&
-              (AUDITED_PLUGINS[p.id] === p.version ||
-                (p.id === "scene-auto-tagger" &&
-                  ["0.9.25", "0.9.26", "0.9.27", "0.9.28"].includes(
-                    p.version,
-                  ))) &&
-              !(p.hooks || []).length)),
-      ) && r.plugins.some((p) => p.id === "scene-auto-tagger" && p.enabled),
+            (Object.hasOwn(ALLOWED, p.id) &&
+              ALLOWED[p.id].includes(p.version) &&
+              !(CLEANUP.forbidHooks && (p.hooks || []).length))),
+      ) && r.plugins.some((p) => p.id === TAGS.interface.pluginId && p.enabled),
       "CLEANUP_PLUGIN_DEPENDENCY_UNTESTED",
     );
     return {
-      serviceVersion: "0.13.2",
+      serviceVersion: COMPANION_VERSION,
       toolContract: 10,
       runtimeVersion: TESTED_RUNTIME,
       native: r.version,
@@ -166,23 +149,24 @@ export class TagCleanupAdapter {
       variables,
     );
     const r = await this.stash.query(
-      'mutation($args:Map){runPluginOperation(plugin_id:"scene-auto-tagger",args:$args)}',
-      { args: { mode: "character_identity_v1", kind: "tags", tagIds: ids } },
+      "mutation($plugin_id:ID!,$args:Map){runPluginOperation(plugin_id:$plugin_id,args:$args)}",
+      {
+        plugin_id: TAGS.interface.pluginId,
+        args: { mode: TAGS.interface.mode, kind: "tags", tagIds: ids },
+      },
     );
     const owner =
       typeof r.runPluginOperation === "string"
         ? JSON.parse(r.runPluginOperation)
         : r.runPluginOperation;
     check(
-      owner.owner === "scene-auto-tagger" &&
-        owner.apiVersion === 1 &&
-        owner.authority === "explicit-character-rules-v1" &&
-        ["0.9.24", "0.9.25", "0.9.26", "0.9.27", "0.9.28"].includes(
-          owner.ownerVersion,
-        ) &&
-        owner.readOnly === true &&
-        owner.tagDetailSchema === 1 &&
-        owner.sceneTagPolicy?.schema === 1 &&
+      owner.owner === TAGS.interface.pluginId &&
+        owner.apiVersion === TAGS.apiVersion &&
+        owner.authority === TAGS.envelope.authority &&
+        accepts(CLEANUP.ownerContract, owner.ownerVersion) &&
+        owner.readOnly === TAGS.envelope.readOnly &&
+        owner.tagDetailSchema === TAGS.envelope.tagDetailSchema &&
+        owner.sceneTagPolicy?.schema === TAGS.envelope.sceneTagPolicySchema &&
         same(
           owner.sceneTagPolicy.blockedNewAssignments,
           RECURRENCE_PROTECTED_TAGS,

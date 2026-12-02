@@ -1,18 +1,10 @@
 import { pluginInventory } from "./stash.mjs";
 import { object, check, id, string } from "./validation.mjs";
-export const DESCRIPTOR_OWNER_VERSION = "0.9.20";
-// Exact audited releases: .21 adds Character reads; .22 only explains their results.
-const OWNER_VERSIONS = [
-  DESCRIPTOR_OWNER_VERSION,
-  "0.9.21",
-  "0.9.22",
-  "0.9.23",
-  "0.9.24",
-  "0.9.25",
-  "0.9.26",
-  "0.9.27",
-  "0.9.28",
-];
+import { contract, accepts } from "./compatibility.mjs";
+// Exact audited releases, the owner plugin and the operation mode come from
+// the compatibility registry (contract auto-tagger.descriptor-transactions).
+const DESCRIPTOR_CONTRACT = contract("auto-tagger.descriptor-transactions");
+export const DESCRIPTOR_OWNER_VERSION = DESCRIPTOR_CONTRACT.baselineVersion;
 export const ASSIGNMENT_FIELDS = [
   "r34_sex_acts_positions",
   "r34_ending_descriptors",
@@ -81,9 +73,9 @@ export class DescriptorTransactions {
     const live = await pluginInventory(this.stash, { timeoutMs: 8000 });
     const current = live.plugins?.find(
       (p) =>
-        p?.id === "scene-auto-tagger" &&
+        p?.id === DESCRIPTOR_CONTRACT.interface.pluginId &&
         p.enabled === true &&
-        OWNER_VERSIONS.includes(p.version),
+        accepts("auto-tagger.descriptor-transactions", p.version),
     );
     check(current, "DESCRIPTOR_OWNER_UNAVAILABLE");
     check(
@@ -93,8 +85,11 @@ export class DescriptorTransactions {
     let raw;
     try {
       const result = await this.stash.query(
-        'mutation DescriptorOwner($args:Map){runPluginOperation(plugin_id:"scene-auto-tagger",args:$args)}',
-        { args: { mode: "descriptor_transaction_v1", ...args } },
+        "mutation DescriptorOwner($plugin_id:ID!,$args:Map){runPluginOperation(plugin_id:$plugin_id,args:$args)}",
+        {
+          plugin_id: DESCRIPTOR_CONTRACT.interface.pluginId,
+          args: { mode: DESCRIPTOR_CONTRACT.interface.mode, ...args },
+        },
         { timeoutMs: 15000 },
       );
       raw = result.runPluginOperation;
@@ -112,8 +107,8 @@ export class DescriptorTransactions {
     check(
       raw &&
         JSON.stringify(raw).length <= 65536 &&
-        raw.apiVersion === 1 &&
-        raw.owner === "scene-auto-tagger" &&
+        raw.apiVersion === DESCRIPTOR_CONTRACT.apiVersion &&
+        raw.owner === DESCRIPTOR_CONTRACT.interface.pluginId &&
         raw.ownerVersion === current.version,
       "DESCRIPTOR_OWNER_INVALID",
     );

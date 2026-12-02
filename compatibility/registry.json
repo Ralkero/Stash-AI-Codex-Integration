@@ -1,0 +1,652 @@
+{
+  "schema": 1,
+  "revision": "2026-12-02.1",
+  "about": "The one authoritative record of which plugin, server and runtime implementations the Stash AI Command Center and its sibling plugins have verified, which versions the runtime gates accept, and what is still unresolved. It describes evidence, not hope: an approved version is accepted exactly, an unknown version is rejected, and nothing here describes what is installed on any machine. See docs/COMPATIBILITY.md.",
+  "statuses": {
+    "verified-source": "An executable contract test ran against this exact implementation (identified by file hashes) and passed.",
+    "verified-installed": "Installation evidence (a separate input, never stored here) matched a verified-source implementation by hash.",
+    "unverified-installed": "Installation evidence shows an approved version whose files could not be matched to a verified implementation.",
+    "incompatible": "The implementation was examined and does not provide the contract.",
+    "unavailable": "The provider is absent or disabled.",
+    "unresolved": "Approval or behaviour rests on evidence that cannot be reproduced from any available source. Kept as recorded; not proven.",
+    "standalone": "A public surface with no known consumer. Nothing depends on it."
+  },
+  "components": {
+    "stash-ai-command-center": {
+      "name": "Stash AI Command Center",
+      "kind": "companion",
+      "repository": "Ralkero/Stash-AI-Codex-Integration",
+      "pluginId": "stash-ai-command-center",
+      "version": "$package",
+      "published": null,
+      "implementations": []
+    },
+    "stash-native-audio": {
+      "name": "Stash, Native Audio fork",
+      "kind": "stash-server",
+      "repository": "Ralkero/stash-native-audio",
+      "pluginId": null,
+      "published": {
+        "version": null,
+        "ref": "fa4482f51072982db56e299a0a78d3d22d301a8b",
+        "observedAt": "2026-12-02",
+        "note": "The repository has no release version marker. Its head predates the audited v0.31.1-native-audio.12 build."
+      },
+      "implementations": [
+        {
+          "id": "stash-native-audio@fa4482f-schema",
+          "version": "fa4482f",
+          "kind": "published-source",
+          "repository": "Ralkero/stash-native-audio",
+          "ref": "fa4482f51072982db56e299a0a78d3d22d301a8b",
+          "files": {
+            "graphql/schema/schema.graphql": "8bc1a489a262ad21da979e6dcd4fa0a81f9618330ee724318963ac2a251e8560",
+            "graphql/schema/types/scene.graphql": "699f0cccb0668d5272ed7a05dfb358b89961cab693baa3dc4b01488ff3b565e8",
+            "graphql/schema/types/version.graphql": "5abba472ea7819213be4c055e592371818ccf21948875d7a3c17efed0800b3fe",
+            "graphql/schema/types/plugin.graphql": "96efe2df6b5f92a4a7b45363f4c022cfb7dd2cf58ac23970b8a2105aeb926821",
+            "graphql/schema/types/tag.graphql": "35b6e1567851c017dca4067a448caf1f790876f37ad8a72c3412b9c0eeb2cf80",
+            "graphql/schema/types/audio.graphql": "3b535fc4ee051849926a83db5a58ce86de086f6e5ffb33613788da7de5a12872",
+            "graphql/schema/types/config.graphql": "b19ab5ccaf9d3eec3d087f22c1e24861ec09e9d5c3d8bc9556243a5e15c6e342"
+          },
+          "status": "verified-source",
+          "evidence": "GraphQL schema of the published fork, checked by tests/contract-stash-schema.test.mjs when the provider source is present."
+        },
+        {
+          "id": "stash-native-audio@v0.31.1-native-audio.12",
+          "version": "v0.31.1-native-audio.12",
+          "buildHash": "navigation-lifecycle-v12",
+          "kind": "audit-record",
+          "status": "unresolved",
+          "evidence": "Accepted by the cleanup environment gate since 0.11.0 on the strength of the Windows installation audit. The source revision of this build is not published, so it cannot be rebuilt or re-tested here."
+        }
+      ]
+    },
+    "scene-auto-tagger": {
+      "name": "Scene Auto-Tagger (customized owner)",
+      "kind": "stash-plugin",
+      "repository": "Ralkero/Stash-Auto-Tagger-Plugin",
+      "pluginId": "scene-auto-tagger",
+      "published": {
+        "version": "0.6.2",
+        "ref": "ee758fb9aba9b571a0259622284821dcb5a8bae6",
+        "observedAt": "2026-12-02",
+        "note": "The public release line (0.6.x) and the customized 0.9.x owner are different implementations. The public source contains none of the owner APIs below."
+      },
+      "implementations": [
+        {
+          "id": "scene-auto-tagger@0.6.2-public",
+          "version": "0.6.2",
+          "kind": "published-source",
+          "repository": "Ralkero/Stash-Auto-Tagger-Plugin",
+          "ref": "ee758fb9aba9b571a0259622284821dcb5a8bae6",
+          "files": {
+            "scene-auto-tagger.js": "17d955c9be0aafadb16bcbd4a544c439402a075c351a366626d507f5cc327efd",
+            "scene-auto-tagger.yml": "a664d077f9b66b3b64b07174258663061639b3b9589752ce0e410ba54cd4d637"
+          },
+          "status": "incompatible",
+          "evidence": "Provides no ai_read_v1, character_identity_v1 or descriptor_transaction_v1 operation."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.20-descriptor-fixture",
+          "version": "0.9.20",
+          "kind": "repo-fixture",
+          "fixture": "integration/0.4.0/descriptor-owner-fixture.cjs",
+          "sha256": "4837a9be38ebaa495f8299b10e04008516b851174a462f7d0407795618d0cef7",
+          "status": "verified-source",
+          "evidence": "Generated block of the 0.9.20 owner's descriptor transaction module, shipped with companion 0.4.0. The owner checkout it was generated from is not available; this fixture is the executable record."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.21-character-fixture",
+          "version": "0.9.21",
+          "kind": "repo-fixture",
+          "fixture": "integration/0.7.0/character-owner-fixture.cjs",
+          "sha256": "8c53c96bbd610e74e7a34cfa74b82b37a6c4ff05fa6c50bd6d186c8c69c61520",
+          "status": "verified-source",
+          "evidence": "Generated block of the 0.9.21 owner's Character identity module, shipped with companion 0.7.0."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.22-character-fixture",
+          "version": "0.9.22",
+          "kind": "repo-fixture",
+          "fixture": "integration/0.10.1/character-owner-fixture.cjs",
+          "sha256": "55066420d7f3cb1a2459c3b00ad24d2254f29db9fca1f352e2a32a66495cea4b",
+          "status": "verified-source",
+          "evidence": "Generated block of the 0.9.22 owner's Character identity module with detailSchema 1, shipped with companion 0.10.1."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.23",
+          "version": "0.9.23",
+          "kind": "audit-record",
+          "status": "unresolved",
+          "evidence": "Approved in companion source before integration packages existed. No package, patch or source is available."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.24",
+          "version": "0.9.24",
+          "kind": "audit-record",
+          "status": "unresolved",
+          "evidence": "The customized 0.9.24 owner is the base of every later patch, but its source is not available anywhere reachable. Without it no later version can be reconstructed."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.25",
+          "version": "0.9.25",
+          "kind": "audit-record",
+          "patch": "integration/auto-tagger-0.9.25/owner.patch",
+          "sha256": "2def7d0962dc3b2c9f0b22b47b3f1bad6ba78c1514f9a8629ad1d814c7182fa7",
+          "status": "unresolved",
+          "evidence": "Incremental patch against the customized 0.9.24 owner, with recorded deployment hashes. Not reproducible without the 0.9.24 base."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.26",
+          "version": "0.9.26",
+          "kind": "audit-record",
+          "patch": "integration/auto-tagger-0.9.26/owner.patch",
+          "sha256": "35eaa5e800c18d3e0a43282932ad7395ab560f1173b5b0816297eb9047ef5bd1",
+          "status": "unresolved",
+          "evidence": "Incremental patch against 0.9.25. Not reproducible without the 0.9.24 base."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.27",
+          "version": "0.9.27",
+          "kind": "audit-record",
+          "patch": "integration/auto-tagger-0.9.27/owner.patch",
+          "sha256": "e608959daa78b0d3e9191e0b27699cea9cbbfd6d18dade7cfb78b208126c7122",
+          "status": "unresolved",
+          "evidence": "Incremental patch against 0.9.26. Not reproducible without the 0.9.24 base."
+        },
+        {
+          "id": "scene-auto-tagger@0.9.28",
+          "version": "0.9.28",
+          "kind": "audit-record",
+          "patch": "integration/auto-tagger-0.9.28/owner.patch",
+          "sha256": "a12f168c610d82892b7edcc613b09fe5591d717a57e4e51142cfe4ba00b7cdb1",
+          "status": "unresolved",
+          "evidence": "Incremental patch against 0.9.27. Not reproducible without the 0.9.24 base."
+        }
+      ]
+    },
+    "scene-metadata-variants-v1": {
+      "name": "Scene Variant Sets",
+      "kind": "stash-plugin",
+      "repository": "Ralkero/Stash-Nested-Scene-Variant-Plugin",
+      "pluginId": "scene-metadata-variants-v1",
+      "published": {
+        "version": "0.5.22",
+        "ref": "20866c46ec01c69aca2ad9522d020373b2cae9f4",
+        "observedAt": "2026-12-02",
+        "note": "The published source has no ai_read_v1 owner API. The companion's approved 0.5.27 is not published."
+      },
+      "implementations": [
+        {
+          "id": "scene-metadata-variants-v1@0.5.22-public",
+          "version": "0.5.22",
+          "kind": "published-source",
+          "repository": "Ralkero/Stash-Nested-Scene-Variant-Plugin",
+          "ref": "20866c46ec01c69aca2ad9522d020373b2cae9f4",
+          "files": {
+            "scene-metadata-variants.js": "4fab6c848c28000f540552febfd691426cb82b6149a2a462c2eecddae17b5ee3",
+            "scene-metadata-variants-v1.yml": "6088b3c3aa30e5523cf4bbd30fa3da2fba8cf10faf9f62abff2549509cdd7f44",
+            "ui/scene-variants.js": "77e91f4da63beabefb3ee0b772dfeeb7c06971437497dd5837ed785d834e8f36"
+          },
+          "status": "verified-source",
+          "evidence": "Its Session Queue consumer is exercised by tests/contract-browser-plugins.test.mjs. As an owner it is incompatible: no ai_read_v1."
+        },
+        {
+          "id": "scene-metadata-variants-v1@0.5.27",
+          "version": "0.5.27",
+          "kind": "audit-record",
+          "status": "unresolved",
+          "evidence": "Approved in companion source. No source, patch or fixture for 0.5.27 or for its ai_read_v1 API is available."
+        }
+      ]
+    },
+    "scene-preferences": {
+      "name": "Scene Preferences",
+      "kind": "stash-plugin",
+      "repository": null,
+      "pluginId": "scene-preferences",
+      "published": null,
+      "implementations": [
+        {
+          "id": "scene-preferences@0.3.1",
+          "version": "0.3.1",
+          "kind": "audit-record",
+          "status": "unresolved",
+          "evidence": "Approved in companion source. The plugin has no repository and no 0.3.1 source is available."
+        }
+      ]
+    },
+    "stash-session-queue": {
+      "name": "Session Scene Queue",
+      "kind": "stash-plugin",
+      "repository": "Ralkero/Stash-Session-Scene-Queue",
+      "pluginId": "stash-session-queue",
+      "published": {
+        "version": "1.8.5",
+        "ref": "be82aab907230f6ca3830cbc7abe80155e034bd0",
+        "observedAt": "2026-12-02"
+      },
+      "implementations": [
+        {
+          "id": "stash-session-queue@1.8.5-public",
+          "version": "1.8.5",
+          "kind": "published-source",
+          "repository": "Ralkero/Stash-Session-Scene-Queue",
+          "ref": "be82aab907230f6ca3830cbc7abe80155e034bd0",
+          "files": {
+            "stash-session-queue.js": "745ecd541f421075b413d2598cd4f268983e04ea3ce1546d06d941f9d116678e",
+            "stash-session-queue.yml": "97926ca3dea2dbd2b935279ad6b97f27d5631c14e3af26d0e039d793aafcc1a8"
+          },
+          "status": "verified-source",
+          "evidence": "window.StashSessionQueue exercised by tests/contract-browser-plugins.test.mjs."
+        }
+      ]
+    },
+    "stash-image-slideshow": {
+      "name": "Native Image Slideshow",
+      "kind": "stash-plugin",
+      "repository": "Ralkero/stash-image-slideshow",
+      "pluginId": "stash-image-slideshow",
+      "published": {
+        "version": "0.4.4",
+        "ref": "d4bf22ee51104804d18882aa1b54d1dc9a7b14ab",
+        "observedAt": "2026-12-02",
+        "note": "The cleanup environment audit names 0.6.0, which is not published."
+      },
+      "implementations": []
+    },
+    "stash-tailscale-android": {
+      "name": "Stash Tailscale web UI Android app",
+      "kind": "android-app",
+      "repository": "Ralkero/Stash-Tailscale-web-UI-Android-app-",
+      "pluginId": null,
+      "published": {
+        "version": null,
+        "ref": "268f66825e8889412fd2588edfe751d1f8a3d136",
+        "observedAt": "2026-12-02"
+      },
+      "implementations": []
+    },
+    "codex-app-server": {
+      "name": "Codex App Server runtime",
+      "kind": "runtime",
+      "repository": null,
+      "pluginId": null,
+      "published": null,
+      "implementations": [
+        {
+          "id": "codex-app-server@0.163.0-alpha.11",
+          "version": "0.163.0-alpha.11",
+          "kind": "pinned-binary",
+          "binaryHashes": {
+            "codex.exe": "00c0f1e4099246fddcd67ec620ca8ed50827c7d70e113b7224f7a2933cf2d67c",
+            "codex-code-mode-host.exe": "08f5c6131da89af9b3def059399caa9cd8dd9e54d6f9ee5f824223369cc40eb3"
+          },
+          "status": "unresolved",
+          "evidence": "Hash-pinned Windows binaries revalidated by operator in companion 0.12.0. Checked at every companion start; not executable in CI."
+        }
+      ]
+    }
+  },
+  "contracts": {
+    "companion.stash-graphql": {
+      "summary": "GraphQL surface the companion reads and writes through Stash.",
+      "consumer": "stash-ai-command-center",
+      "provider": "stash-native-audio",
+      "dependency": "required",
+      "interface": {
+        "type": "graphql-schema",
+        "queryFields": ["version", "plugins", "configuration", "findScene", "findScenes", "findTag", "findTags", "findStudio", "findStudios", "findGroup", "findGroups", "findPerformer", "findPerformers", "findAudios"],
+        "mutationFields": ["sceneUpdate", "bulkSceneUpdate", "runPluginOperation", "tagsDestroy"],
+        "optionalFields": ["findAudios"],
+        "types": {
+          "Version": ["version", "hash"],
+          "Plugin": ["id", "version", "enabled", "hooks"],
+          "SceneUpdateInput": ["id", "title", "details", "rating100", "tag_ids", "studio_id", "groups", "custom_fields"],
+          "Scene": ["id", "title", "details", "rating100", "updated_at", "created_at", "custom_fields", "tags", "studio", "performers", "groups", "files", "stash_ids", "galleries", "paths"],
+          "Tag": ["id", "name", "aliases", "ignore_auto_tag", "parents"]
+        }
+      },
+      "apiVersion": null,
+      "startupRequires": {
+        "sceneUpdateInput": ["id", "title", "details", "rating100", "tag_ids", "studio_id", "groups"]
+      },
+      "approvedVersions": null,
+      "behavior": [
+        "Startup enables writes only when version{version} is a non-empty string and SceneUpdateInput has every startupRequires field.",
+        "findAudios is a native-audio addition used by one isolated library metric; its absence fails that metric only."
+      ],
+      "validation": {
+        "tests": ["tests/contract-stash-schema.test.mjs", "tests/startup-compatibility.test.mjs"],
+        "implementations": ["stash-native-audio@fa4482f-schema"]
+      },
+      "status": "verified-source",
+      "usedBy": ["service/stash.mjs"]
+    },
+    "auto-tagger.descriptor-review": {
+      "summary": "Read-only Descriptor Review state for explicit scenes or a pending page.",
+      "consumer": "stash-ai-command-center",
+      "provider": "scene-auto-tagger",
+      "dependency": "optional",
+      "interface": {
+        "type": "plugin-operation",
+        "pluginId": "scene-auto-tagger",
+        "mode": "ai_read_v1",
+        "kinds": ["capabilities", "scenes", "pending"]
+      },
+      "apiVersion": 1,
+      "envelope": { "readOnly": true },
+      "approvedVersions": ["0.9.20", "0.9.21", "0.9.22", "0.9.23", "0.9.24", "0.9.25", "0.9.26", "0.9.27", "0.9.28"],
+      "baselineVersion": "0.9.20",
+      "behavior": [
+        "Response apiVersion 1, owner scene-auto-tagger, ownerVersion equal to the live plugin version, readOnly true, ISO observedAt.",
+        "Missing scenes are reported per scene; matching totals of pending pages are unknown."
+      ],
+      "validation": {
+        "tests": ["tests/contract-owners.test.mjs", "tests/plugin-adapters.test.mjs"],
+        "implementations": []
+      },
+      "status": "unresolved",
+      "statusReason": "No executable implementation of ai_read_v1 exists in any available source, fixture or patch base. Only mocked owner responses are tested.",
+      "usedBy": ["service/plugin-adapters.mjs"],
+      "tool": "read_descriptor_review"
+    },
+    "auto-tagger.character-scenes": {
+      "summary": "Read-only Character identity classification for up to 20 scenes.",
+      "consumer": "stash-ai-command-center",
+      "provider": "scene-auto-tagger",
+      "dependency": "optional",
+      "interface": {
+        "type": "plugin-operation",
+        "pluginId": "scene-auto-tagger",
+        "mode": "character_identity_v1",
+        "kinds": ["capabilities", "scenes"]
+      },
+      "apiVersion": 1,
+      "envelope": {
+        "readOnly": true,
+        "authority": "explicit-character-rules-v1",
+        "taxonomyComplete": false,
+        "maxScenes": 20,
+        "maxTagsPerScene": 100
+      },
+      "approvedVersions": ["0.9.21", "0.9.22", "0.9.23", "0.9.24", "0.9.25", "0.9.26", "0.9.27", "0.9.28"],
+      "baselineVersion": "0.9.21",
+      "behavior": [
+        "Capabilities reject sceneIds; scene reads reject empty, invalid or more than 20 IDs and deduplicate.",
+        "Each requested scene ID appears once with its own status; a missing alias is unavailable, never absent.",
+        "Unknown and partial classifications are reported as such, never as absence.",
+        "Exactly one aliased findScene query and no mutation per read."
+      ],
+      "validation": {
+        "tests": ["tests/contract-owners.test.mjs", "tests/characters.test.mjs"],
+        "implementations": ["scene-auto-tagger@0.9.21-character-fixture", "scene-auto-tagger@0.9.22-character-fixture"]
+      },
+      "status": "verified-source",
+      "statusReason": "Verified against the 0.9.21 and 0.9.22 owner fixtures. Approval of 0.9.23-0.9.28 rests on recorded audits only.",
+      "usedBy": ["service/plugin-adapters.mjs"],
+      "tool": "get_scene_characters"
+    },
+    "auto-tagger.character-tags": {
+      "summary": "Read-only Character classification of explicit Tag IDs with the scene tag recurrence policy, for scene-tag cleanup.",
+      "consumer": "stash-ai-command-center",
+      "provider": "scene-auto-tagger",
+      "dependency": "required",
+      "requiredFor": ["scene-tag-cleanup", "global-tag-cleanup", "exact-character-cleanup"],
+      "interface": {
+        "type": "plugin-operation",
+        "pluginId": "scene-auto-tagger",
+        "mode": "character_identity_v1",
+        "kinds": ["tags"]
+      },
+      "apiVersion": 1,
+      "envelope": {
+        "readOnly": true,
+        "authority": "explicit-character-rules-v1",
+        "tagDetailSchema": 1,
+        "sceneTagPolicySchema": 1
+      },
+      "approvedVersions": ["0.9.24", "0.9.25", "0.9.26", "0.9.27", "0.9.28"],
+      "baselineVersion": "0.9.24",
+      "behavior": [
+        "One owner record per requested Tag ID, in request order, with the recurrence-protected tag policy.",
+        "Historical cleanup manifests record the owner version; recurrence-prevention presentation applies only to versions approved here."
+      ],
+      "validation": {
+        "tests": ["tests/contract-owners.test.mjs", "tests/tag-cleanup.test.mjs"],
+        "implementations": []
+      },
+      "status": "unresolved",
+      "statusReason": "No executable implementation of the tags kind exists in any available source, fixture or patch base.",
+      "usedBy": ["service/tag-cleanup-adapter.mjs", "service/tag-cleanup.mjs"]
+    },
+    "auto-tagger.descriptor-transactions": {
+      "summary": "Owner-constructed descriptor custom-field previews and approved applies.",
+      "consumer": "stash-ai-command-center",
+      "provider": "scene-auto-tagger",
+      "dependency": "optional",
+      "interface": {
+        "type": "plugin-operation",
+        "pluginId": "scene-auto-tagger",
+        "mode": "descriptor_transaction_v1",
+        "kinds": ["capabilities", "resolve", "preview", "apply"]
+      },
+      "apiVersion": 1,
+      "envelope": {
+        "descriptorTransactions": 1,
+        "maxChanges": 12
+      },
+      "approvedVersions": ["0.9.20", "0.9.21", "0.9.22", "0.9.23", "0.9.24", "0.9.25", "0.9.26", "0.9.27", "0.9.28"],
+      "baselineVersion": "0.9.20",
+      "behavior": [
+        "capabilities, resolve and preview are read-only and send no mutation.",
+        "apply requires an operation ID and the exact approved plan, sends one two-field custom_fields sceneUpdate, and verifies by readback.",
+        "Unknown argument keys and unknown kinds are rejected."
+      ],
+      "validation": {
+        "tests": ["tests/contract-owners.test.mjs", "tests/descriptors.test.mjs"],
+        "implementations": ["scene-auto-tagger@0.9.20-descriptor-fixture"]
+      },
+      "status": "verified-source",
+      "statusReason": "Verified against the 0.9.20 owner fixture. Approval of 0.9.21-0.9.28 rests on recorded audits only.",
+      "usedBy": ["service/descriptor-transactions.mjs"]
+    },
+    "variants.family-read": {
+      "summary": "Read-only declared Variant Set family for one scene.",
+      "consumer": "stash-ai-command-center",
+      "provider": "scene-metadata-variants-v1",
+      "dependency": "optional",
+      "interface": {
+        "type": "plugin-operation",
+        "pluginId": "scene-metadata-variants-v1",
+        "mode": "ai_read_v1",
+        "kinds": ["capabilities", "family"]
+      },
+      "apiVersion": 1,
+      "envelope": { "readOnly": true },
+      "approvedVersions": ["0.5.27"],
+      "baselineVersion": "0.5.27",
+      "behavior": [
+        "Declared members are paginated; relationship consistency is reported separately from transport success."
+      ],
+      "validation": {
+        "tests": ["tests/contract-owners.test.mjs", "tests/plugin-adapters.test.mjs"],
+        "implementations": []
+      },
+      "status": "unresolved",
+      "statusReason": "No 0.5.27 source exists anywhere reachable. The published 0.5.22 and the 0.5.24 copies examined have no ai_read_v1. Only mocked owner responses are tested.",
+      "usedBy": ["service/plugin-adapters.mjs"],
+      "tool": "read_variant_family"
+    },
+    "preferences.scene-read": {
+      "summary": "Read-only persisted scene preference state.",
+      "consumer": "stash-ai-command-center",
+      "provider": "scene-preferences",
+      "dependency": "optional",
+      "interface": {
+        "type": "plugin-operation",
+        "pluginId": "scene-preferences",
+        "mode": "preferences_get",
+        "kinds": []
+      },
+      "apiVersion": null,
+      "envelope": { "ok": true },
+      "approvedVersions": ["0.3.1"],
+      "baselineVersion": "0.3.1",
+      "behavior": [
+        "Response ok true; missing targets reported; internal generation omitted by the companion projection."
+      ],
+      "validation": {
+        "tests": ["tests/contract-owners.test.mjs", "tests/plugin-adapters.test.mjs"],
+        "implementations": []
+      },
+      "status": "unresolved",
+      "statusReason": "scene-preferences has no repository and no 0.3.1 source is available. Only mocked owner responses are tested.",
+      "usedBy": ["service/plugin-adapters.mjs"],
+      "tool": "read_scene_preferences"
+    },
+    "variants.session-queue": {
+      "summary": "Variant Sets adds a family to the tab-scoped Session Scene Queue.",
+      "consumer": "scene-metadata-variants-v1",
+      "provider": "stash-session-queue",
+      "dependency": "optional",
+      "interface": {
+        "type": "browser-global",
+        "global": "StashSessionQueue",
+        "methods": ["addMany"],
+        "event": "stash:session-scene-queue-add"
+      },
+      "apiVersion": null,
+      "approvedVersions": null,
+      "verifiedCombinations": [
+        {
+          "consumer": "scene-metadata-variants-v1@0.5.22-public",
+          "provider": "stash-session-queue@1.8.5-public"
+        }
+      ],
+      "behavior": [
+        "window.StashSessionQueue.version is the provider manifest version.",
+        "addMany normalises IDs to trimmed strings, drops blanks and duplicates, appends only new IDs after the existing queue and returns { queue, addedSceneIDs }.",
+        "Only addMany is consumed. Other methods (replace, getSceneIDs) vary between provider versions and are not part of this contract.",
+        "Queue state is written to sessionStorage only (tab-scoped).",
+        "Without the global, the consumer dispatches the add event if the queue panel exists, and otherwise throws a clear error."
+      ],
+      "validation": {
+        "tests": ["tests/contract-browser-plugins.test.mjs"],
+        "implementations": ["stash-session-queue@1.8.5-public", "scene-metadata-variants-v1@0.5.22-public"]
+      },
+      "status": "verified-source",
+      "usedBy": []
+    },
+    "session-queue.scene-preferences": {
+      "summary": "Session Scene Queue asks Scene Preferences for weighted shuffle orders.",
+      "consumer": "stash-session-queue",
+      "provider": "scene-preferences",
+      "dependency": "optional",
+      "interface": {
+        "type": "browser-global",
+        "global": "ScenePreferences",
+        "methods": ["generateShuffle"]
+      },
+      "apiVersion": null,
+      "approvedVersions": null,
+      "behavior": [
+        "The queue uses the global only when generateShuffle is a function; otherwise it shuffles locally."
+      ],
+      "validation": { "tests": [], "implementations": [] },
+      "status": "unresolved",
+      "statusReason": "The provider has no repository or published source, so only the consumer side can be read.",
+      "usedBy": []
+    },
+    "slideshow.public-api": {
+      "summary": "window.StashImageSlideshow public browser API.",
+      "consumer": null,
+      "provider": "stash-image-slideshow",
+      "dependency": "none",
+      "interface": { "type": "browser-global", "global": "StashImageSlideshow", "methods": [] },
+      "apiVersion": null,
+      "approvedVersions": null,
+      "behavior": ["No plugin in the family consumes this API. Recorded as a public surface only."],
+      "validation": { "tests": [], "implementations": [] },
+      "status": "standalone",
+      "usedBy": []
+    },
+    "android.stash-web-ui": {
+      "summary": "The Android wrapper injects scripts into the Stash web UI and relies on its routes and markup.",
+      "consumer": "stash-tailscale-android",
+      "provider": "stash-native-audio",
+      "dependency": "informational",
+      "interface": {
+        "type": "web-ui",
+        "routes": ["/scenes", "/scene/{id}/stream"],
+        "selectors": [".audio-waveform-player", "audio"]
+      },
+      "apiVersion": null,
+      "approvedVersions": null,
+      "behavior": ["Coupled to markup and routes, not to a versioned API. Breakage shows as wrapper features silently not attaching."],
+      "validation": { "tests": [], "implementations": [] },
+      "status": "unresolved",
+      "statusReason": "No versioned contract exists and nothing tests it.",
+      "usedBy": []
+    },
+    "companion.codex-runtime": {
+      "summary": "Codex App Server over stdio, hash and version pinned.",
+      "consumer": "stash-ai-command-center",
+      "provider": "codex-app-server",
+      "dependency": "optional",
+      "interface": { "type": "process", "command": "codex.exe app-server --listen stdio://" },
+      "apiVersion": null,
+      "approvedVersions": ["0.163.0-alpha.11"],
+      "baselineVersion": "0.163.0-alpha.11",
+      "behavior": ["The companion refuses any other version or binary hash; Claude works without it."],
+      "validation": { "tests": ["tests/compatibility-registry.test.mjs", "tests/runtime-storage.test.mjs"], "implementations": [] },
+      "status": "unresolved",
+      "statusReason": "The pinned Windows binaries cannot run in CI; the pin is enforced at runtime only.",
+      "usedBy": ["service/runtime.mjs"]
+    }
+  },
+  "environments": {
+    "scene-tag-cleanup": {
+      "summary": "The exact installation in which scene-tag, global-tag and exact-character cleanup may prepare or execute. Any difference fails closed.",
+      "usedBy": ["service/tag-cleanup-adapter.mjs"],
+      "inheritedBy": ["service/global-tag-adapter.mjs", "service/exact-character-adapter.mjs"],
+      "stash": { "version": "v0.31.1-native-audio.12", "hash": "navigation-lifecycle-v12" },
+      "ownerContract": "auto-tagger.character-tags",
+      "requiredPlugins": {
+        "scene-auto-tagger": "$contract:auto-tagger.character-tags",
+        "scene-metadata-variants-v1": ["0.5.27"]
+      },
+      "enabledPluginAllowlist": {
+        "CommunityScriptsUILibrary": ["1.0.0"],
+        "stats": ["1.1"],
+        "custom-stash-diagnostics": ["0.2.5"],
+        "embedded-audio-metadata": ["0.1.2"],
+        "scene-auto-tagger": "$contract:auto-tagger.character-tags",
+        "scene-filename-editor": ["0.1.0"],
+        "scene-metadata-variants-v1": ["0.5.27"],
+        "scene-preferences": ["0.3.1"],
+        "scene-subtitle-importer": ["0.2.0"],
+        "scene-title-overlay": ["1.6.2"],
+        "scenes-default-sort": ["1.0.0"],
+        "stash-ai-command-center": ["$package"],
+        "stash-custom-core": ["0.1.0"],
+        "stash-granular-volume": ["1.0.1"],
+        "stash-image-slideshow": ["0.6.0"],
+        "stash-library-health": ["0.1.3"],
+        "stash-media-inbox": ["0.1.3"],
+        "stash-more-like-this": ["0.1.1"],
+        "stash-quick-tasks": ["0.3.1"],
+        "stash-review-center": ["0.1.4"],
+        "stash-root-redirect": ["1.0.0"],
+        "stash-session-queue": ["1.8.5"],
+        "stash-shortcut-manager": ["0.1.3"],
+        "stash-toolbar-order": ["0.1.0"],
+        "stash-video-enhancer": ["1.2.1"],
+        "stash-vocabulary-labels": ["1.0.1"]
+      },
+      "forbidHooks": true,
+      "status": "unresolved",
+      "statusReason": "An installation audit of the Windows deployment. Most listed plugin versions are not published, and the Stash build source is not published."
+    }
+  }
+}

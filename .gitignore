@@ -25,3 +25,7 @@ rehearsal*.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Provider sources fetched for contract tests (npm run compatibility:fetch)
+.compat-providers/
+compatibility/providers.local.json

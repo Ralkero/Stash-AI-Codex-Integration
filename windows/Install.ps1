@@ -9,7 +9,7 @@ foreach ($target in @($destinationRoot, $pluginRoot)) {
 & node.exe (Join-Path $sourceRoot 'scripts\check.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Validation failed.' }
 New-Item -ItemType Directory -Path $destinationRoot, $pluginRoot -Force | Out-Null
-foreach ($name in @('service','scripts','windows','package.json','package-lock.json','node_modules')) { Copy-Item -LiteralPath (Join-Path $sourceRoot $name) -Destination $destinationRoot -Recurse }
+foreach ($name in @('service','scripts','windows','compatibility','package.json','package-lock.json','node_modules')) { Copy-Item -LiteralPath (Join-Path $sourceRoot $name) -Destination $destinationRoot -Recurse }
 Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'plugin') -File | ForEach-Object {
   Copy-Item -LiteralPath $_.FullName -Destination $pluginRoot
   if ((Get-FileHash -LiteralPath $_.FullName).Hash -ne (Get-FileHash -LiteralPath (Join-Path $pluginRoot $_.Name)).Hash) { throw 'Plugin hash mismatch.' }
