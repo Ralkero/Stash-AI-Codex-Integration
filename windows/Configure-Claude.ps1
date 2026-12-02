@@ -1,10 +1,14 @@
-param([switch]$Remove, [switch]$Status)
+param([switch]$Remove, [switch]$Status, [switch]$FromStandardInput, [string]$StateRoot)
 # Stores, replaces or removes the Anthropic API key used by the Claude provider.
 # The key is read without echo, protected with Windows DPAPI for the current
 # user, and written only to the companion's restricted state directory. It is
 # never printed, logged, placed on a command line or sent to the browser.
 $ErrorActionPreference = 'Stop'
-$stateRoot = Join-Path $env:LOCALAPPDATA 'StashAICommandCenter'
+# -StateRoot selects another companion state folder (used by automated tests).
+# -FromStandardInput reads the key as one line from standard input instead of
+# the hidden prompt, for non-interactive use. Neither puts the key on a command
+# line, and both use the same DPAPI protection as the prompt.
+$stateRoot = if ($StateRoot) { $StateRoot } else { Join-Path $env:LOCALAPPDATA 'StashAICommandCenter' }
 $target = Join-Path $stateRoot 'anthropic-credential.json'
 if ($Status) {
   if (Test-Path -LiteralPath $target) { Write-Output 'A Claude API key is stored. Use Refresh models in Stash AI (Advanced View) to verify it.' }
@@ -19,7 +23,14 @@ if ($Remove) {
   exit 0
 }
 if (-not (Test-Path -LiteralPath $stateRoot)) { throw 'The companion state folder does not exist yet. Run Install.ps1 or Start.ps1 first.' }
-$secure = Read-Host -AsSecureString 'Paste your Anthropic API key (input is hidden)'
+if ($FromStandardInput) {
+  $secure = New-Object Security.SecureString
+  $line = [Console]::In.ReadLine()
+  if ($line) { foreach ($character in $line.Trim().ToCharArray()) { $secure.AppendChar($character) } }
+  $line = $null
+} else {
+  $secure = Read-Host -AsSecureString 'Paste your Anthropic API key (input is hidden)'
+}
 if ($secure.Length -lt 20 -or $secure.Length -gt 512) { throw 'That does not look like an API key. Nothing was changed.' }
 # ConvertFrom-SecureString without -Key uses DPAPI bound to this Windows account.
 $record = [ordered]@{ schema = 1; protection = 'dpapi'; value = (ConvertFrom-SecureString -SecureString $secure) }

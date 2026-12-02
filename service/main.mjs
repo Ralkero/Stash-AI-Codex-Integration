@@ -13,7 +13,13 @@ import { ClaudeCredential } from "./claude-credential.mjs";
 import { historyMessages } from "./claude-history.mjs";
 import { Providers, providerOf, conversationView } from "./providers.mjs";
 import { Proposals } from "./proposals.mjs";
-import { TOOLS, dispatchTool, toolsFor, TOOL_SCHEMA } from "./tools.mjs";
+import {
+  TOOLS,
+  dispatchTool,
+  toolsFor,
+  TOOL_SCHEMA,
+  READ_ONLY_TOOLS,
+} from "./tools.mjs";
 import { PluginAdapters } from "./plugin-adapters.mjs";
 import { Suggestions } from "./suggestions.mjs";
 import { LibraryInsights } from "./library-insights.mjs";
@@ -38,7 +44,7 @@ import { searchCapabilities } from "./search-capabilities.mjs";
 import { object, string, check } from "./validation.mjs";
 import { attachWebSocket } from "./websocket.mjs";
 import { acquireInstance } from "./instance.mjs";
-export const VERSION = "0.13.0";
+export const VERSION = "0.13.1";
 export async function createService({
   stateDir = path.join(
     process.env.LOCALAPPDATA || os.homedir(),
@@ -284,7 +290,11 @@ export async function createService({
     tools: TOOLS,
     dispatch,
   });
-  const claude = claudeFactory({ store, dispatch });
+  const claude = claudeFactory({
+    store,
+    dispatch,
+    readOnly: (name) => READ_ONLY_TOOLS.includes(name),
+  });
   const runtime = new Providers({ conversations, codex, claude });
   const preferences = await store.read("providers.json", {
     schema: 1,
@@ -307,7 +317,7 @@ export async function createService({
       ? "claude"
       : "codex");
   const claudeModel = () =>
-    claude.models.some((m) => m.id === preferences.claudeModel)
+    claude.usable(preferences.claudeModel)
       ? preferences.claudeModel
       : claude.snapshot().defaultModel;
   const anyReady = () => codexState === "ready" || claude.state === "ready";
@@ -867,10 +877,7 @@ export async function createService({
               );
               if (input.model !== undefined && input.model !== null) {
                 string(input.model, 128);
-                check(
-                  claude.models.some((m) => m.id === input.model),
-                  "CLAUDE_MODEL_UNAVAILABLE",
-                );
+                check(claude.usable(input.model), "CLAUDE_MODEL_UNAVAILABLE");
               }
               if (input.provider !== undefined)
                 preferences.defaultProvider = input.provider;

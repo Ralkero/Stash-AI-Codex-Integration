@@ -1,5 +1,78 @@
 # Ownership and extension contracts
 
+## v0.13.1 tool execution journal and recovery
+
+Each tool call Claude requests gets one journal record in its turn
+(`turn.tools[]` in the transcript). Execution outcome and result delivery are
+separate facts.
+
+| State | Meaning | Can it be dispatched again? |
+|---|---|---|
+| `not_dispatched` | Never sent to the dispatcher. Nothing happened. | Not by the companion |
+| `dispatching` | Intent is on disk; no outcome recorded yet. | No |
+| `completed` | The dispatcher returned. The operation ran. | No |
+| `completed_result_unavailable` | The operation ran; its result could not be prepared for the model (`RESULT_TOO_LARGE`, `RESULT_UNSERIALIZABLE`). | No |
+| `failed` | The dispatcher refused before doing anything. | Not by the companion |
+| `uncertain` | It may or may not have run. | No |
+
+Write order for one call:
+
+1. Journal records for the whole batch are saved as `not_dispatched`.
+2. `dispatching` is saved. **If this write fails the dispatcher is not
+   called**, the record returns to `not_dispatched` and the turn ends
+   `STATE_WRITE_FAILED`.
+3. The dispatcher runs. Its outcome is decided at this point only:
+   resolved means executed; rejected is classified (below).
+4. The result is prepared. A failure here sets `completed_result_unavailable`
+   and never `failed`.
+5. State, sanitized error code and result are saved **in one write**.
+6. After the last call, the single `tool_result` user message is appended, each
+   record's inline result is dropped and marked `delivered`, in one write.
+
+A rejection is `failed` only when nothing can have happened: the tool is in
+`READ_ONLY_TOOLS` (`tools.mjs`), or the error is one of the refusals the shared
+dispatcher raises before any effect (`NO_EFFECT_ERRORS`). Any other rejection
+from a tool that can create durable state (proposals, audits, cleanup plans,
+review requests, presentations, status reconciliation) is `uncertain`. A tool
+missing from `READ_ONLY_TOOLS` is treated as able to have an effect.
+
+What each interruption leaves, and how it recovers:
+
+| Stop occurs | On disk | After restart |
+|---|---|---|
+| Before step 2 | `not_dispatched` | unchanged; nothing ran |
+| After step 2, before step 5 (including a failed step-5 write) | `dispatching` | `uncertain` |
+| After step 5, before step 6 | `completed` (or another final state) with its result inline | unchanged; result retained in the record |
+| After step 6 | `delivered`, message saved | turn continues or is complete |
+
+A turn that did not complete is `interrupted` or `failed` and is never sent
+back to the model, so no partial `tool_use` batch and no invented
+`tool_result` ever reaches Anthropic. Only completed turns are replayed, and a
+completed turn always has every `tool_use` answered in the following user
+message, in order.
+
+The next user message is prefixed with a system-authored note that lists each
+requested call and its state, says that a missing result is not evidence that
+nothing happened, forbids repeating completed or uncertain operations, and
+says the note approves and authorizes nothing. Stored results are not injected
+through the note. The existing status tools (`get_change_status`,
+`read_scene_tag_audit`, `read_scene_tag_cleanup`, `review_scenes`) and the
+proposal, cleanup and review state machines remain the authority.
+
+Limits of this guarantee: the companion cannot determine whether an
+`uncertain` operation took effect. It never repeats it, and it tells the model
+and the user. Reconciliation is a read of authoritative state, by the model
+through the status tools or by the user in the interface. A model can still
+choose to request a new operation in a later turn; that request passes through
+every existing limit and approval, exactly like any other.
+
+**Context and transcript limits.** History is never summarized, compressed,
+trimmed or rewritten. When the model's context window is exhausted the turn
+fails with `CLAUDE_CONTEXT_EXHAUSTED`; when a transcript reaches 8 MiB or 1000
+turns it fails with `CLAUDE_HISTORY_LIMIT`. In both cases the user is told to
+start a new conversation. Automatic context management is a possible later
+feature, not part of this release.
+
 ## v0.13 provider layer
 
 One companion, one Stash integration and safety layer, two interchangeable AI

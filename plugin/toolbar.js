@@ -35,7 +35,7 @@
               "aria-label": "Stash AI",
             },
             h("img", {
-              src: base + "plugin/stash-ai-command-center/assets/codex.png",
+              src: base + "plugin/stash-ai-command-center/assets/stash-ai.png",
               width: 22,
               height: 22,
               alt: "",
@@ -52,5 +52,5 @@
   api.patch.before("MainNavBar.UtilityItems", (props) => [
     { ...props, children: insert(props.children) },
   ]);
-  window.StashAIToolbar = Object.freeze({ version: "0.13.0" });
+  window.StashAIToolbar = Object.freeze({ version: "0.13.1" });
 })();

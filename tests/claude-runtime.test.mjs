@@ -11,7 +11,7 @@ import {
 } from "../service/claude-runtime.mjs";
 import { ClaudeCredential } from "../service/claude-credential.mjs";
 import { Store } from "../service/store.mjs";
-import { TOOLS } from "../service/tools.mjs";
+import { TOOLS, READ_ONLY_TOOLS } from "../service/tools.mjs";
 
 const KEY = "sk-ant-fixture-SECRET-0123456789abcdef";
 const MODELS = [
@@ -69,7 +69,13 @@ const uses = (blocks, invalid = []) => ({
 });
 const use = (id, name, input = {}) => ({ type: "tool_use", id, name, input });
 
-async function fixture({ script = [], dispatch, limits, key = true } = {}) {
+async function fixture({
+  script = [],
+  dispatch,
+  limits,
+  key = true,
+  readOnly,
+} = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "stash-ai-claude-"));
   const store = new Store(dir);
   if (key)
@@ -105,6 +111,7 @@ async function fixture({ script = [], dispatch, limits, key = true } = {}) {
       credential: new ClaudeCredential(store),
       api,
       limits,
+      readOnly,
       dispatch: async (p) => {
         dispatched.push(p);
         return dispatch ? dispatch(p) : { ok: p.arguments };
@@ -311,28 +318,38 @@ test("tool loop: dispatch, result mapping, errors and continuation in one conver
 });
 
 test("internal tool failures are never shown to the model", async () => {
-  const f = await fixture({
-    script: [uses([use("toolu_a", "get_scene", { id: "1" })]), text("ok")],
-    dispatch: async () => {
-      throw Error(
-        "ECONNREFUSED 127.0.0.1 C:\\Users\\me\\secret.json query{findScene}",
-      );
-    },
-  });
-  const { runtime, done } = f.make();
-  await runtime.start();
-  const { id } = await runtime.create({
-    model: "claude-opus-new",
-    tools: CATALOG,
-    toolSchema: 10,
-  });
-  const finished = done();
-  await runtime.turn(id, "go");
-  await finished;
-  assert.equal(
-    f.requests[1].messages[2].content[0].content,
-    "Tool operation failed or denied.",
-  );
+  const internal =
+    "ECONNREFUSED 127.0.0.1 C:\\Users\\me\\secret.json query{findScene}";
+  for (const readOnly of [() => true, () => false]) {
+    const f = await fixture({
+      script: [uses([use("toolu_a", "get_scene", { id: "1" })]), text("ok")],
+      readOnly,
+      dispatch: async () => {
+        throw Error(internal);
+      },
+    });
+    const { runtime, done } = f.make();
+    await runtime.start();
+    const { id } = await runtime.create({
+      model: "claude-opus-new",
+      tools: CATALOG,
+      toolSchema: 10,
+    });
+    const finished = done();
+    await runtime.turn(id, "go");
+    await finished;
+    const result = f.requests[1].messages[2].content[0];
+    assert.equal(result.is_error, true);
+    assert.doesNotMatch(result.content, /ECONNREFUSED|secret|findScene|127\.0/);
+    assert.ok(
+      !(
+        await fs.readFile(
+          path.join(f.dir, "claude-history", id + ".json"),
+          "utf8",
+        )
+      ).includes("ECONNREFUSED"),
+    );
+  }
 });
 
 test("tool-call and model-iteration budgets are bounded", async () => {
@@ -566,11 +583,11 @@ test("a process stop during dispatch is recorded as uncertain and never replayed
   );
   assert.match(
     request.messages[0].content,
-    /propose_scene_changes \(outcome uncertain\)/,
+    /propose_scene_changes: outcome uncertain, needs reconciliation/,
   );
   assert.match(
     request.messages[0].content,
-    /never repeat an operation whose outcome is uncertain/,
+    /never repeat an operation that completed or whose outcome is uncertain/,
   );
 });
 
@@ -614,4 +631,545 @@ test("corrupt, missing or foreign transcripts fail safely and are preserved", as
   );
   for (const id of ["../conversations", "legacy-thread", "claude-..\\..\\x"])
     await assert.rejects(fresh.resume(id), /THREAD_DENIED/);
+});
+
+// ---- 0.13.1: execution outcome is separate from result delivery ----------
+
+const file = (f, id) => path.join(f.dir, "claude-history", id + ".json");
+const disk = async (f, id) =>
+  JSON.parse(await fs.readFile(file(f, id), "utf8"));
+// Fails chosen history writes, counted from the first write after arming.
+function failWrites(runtime, when) {
+  const original = runtime.history.save.bind(runtime.history);
+  let count = 0;
+  runtime.history.save = async (transcript) => {
+    count++;
+    if (when(count)) throw Error("EIO: disk write failed at C:\\private\\path");
+    return original(transcript);
+  };
+  return () => count;
+}
+async function started(f) {
+  const made = f.make();
+  await made.runtime.start();
+  const { id } = await made.runtime.create({
+    model: "claude-opus-new",
+    tools: CATALOG,
+    toolSchema: 10,
+  });
+  return { ...made, id };
+}
+// Every tool_use must be answered by a tool_result in the next user message.
+function assertValidSequence(messages) {
+  for (const [i, m] of messages.entries()) {
+    if (i === 0) assert.equal(m.role, "user");
+    else assert.notEqual(m.role, messages[i - 1].role, "roles alternate");
+    if (m.role !== "assistant" || typeof m.content === "string") continue;
+    const ids = m.content.filter((b) => b.type === "tool_use").map((b) => b.id);
+    if (!ids.length) continue;
+    const next = messages[i + 1];
+    assert.ok(next && next.role === "user" && Array.isArray(next.content));
+    assert.deepEqual(
+      next.content.map((b) => [b.type, b.tool_use_id]),
+      ids.map((id) => ["tool_result", id]),
+    );
+  }
+}
+
+test("every catalog tool is classified as read-only or able to have an effect", () => {
+  const names = TOOLS.map((t) => t.name);
+  for (const name of READ_ONLY_TOOLS) assert.ok(names.includes(name), name);
+  assert.deepEqual(
+    names.filter((n) => !READ_ONLY_TOOLS.includes(n)).sort(),
+    [
+      "get_change_status",
+      "prepare_scene_tag_cleanup",
+      "present_scene_results",
+      "preview_descriptor_update",
+      "propose_scene_changes",
+      "request_review_decision",
+      "resume_scene_tag_audit",
+      "start_scene_tag_audit",
+    ],
+    "a new tool must be classified deliberately; unlisted means it may have an effect",
+  );
+});
+
+test("a rejected dispatch is 'failed' only when nothing can have happened", async () => {
+  const errors = {
+    1: "ONE_PROPOSAL_PER_TURN", // known refusal before any effect
+    2: "TOOL_DENIED",
+    3: "socket hang up", // outcome unknown
+    4: "STATE_CORRUPT",
+  };
+  const f = await fixture({
+    script: [
+      uses([
+        use("toolu_1", "propose_scene_changes", { n: "1" }),
+        use("toolu_2", "propose_scene_changes", { n: "2" }),
+        use("toolu_3", "propose_scene_changes", { n: "3" }),
+        use("toolu_4", "propose_scene_changes", { n: "4" }),
+        use("toolu_5", "get_scene", { id: "3" }),
+      ]),
+      text("done"),
+    ],
+    readOnly: (name) => name === "get_scene",
+    dispatch: async (p) => {
+      throw Error(errors[p.arguments.n] || "socket hang up");
+    },
+  });
+  const { runtime, done, id } = await started(f);
+  const finished = done();
+  await runtime.turn(id, "go");
+  assert.equal((await finished).status, "completed");
+  const saved = await disk(f, id);
+  assert.deepEqual(
+    saved.turns[0].tools.map((t) => [t.state, t.error, t.delivered]),
+    [
+      ["failed", undefined, true],
+      ["failed", undefined, true],
+      ["uncertain", "OUTCOME_UNCERTAIN", true],
+      ["uncertain", "OUTCOME_UNCERTAIN", true],
+      ["failed", undefined, true], // a pure read cannot have changed anything
+    ],
+  );
+  const results = f.requests[1].messages[2].content;
+  assert.equal(results[0].content, "ONE_PROPOSAL_PER_TURN");
+  assert.equal(results[1].content, "Tool operation failed or denied.");
+  for (const r of [results[2], results[3]]) {
+    assert.match(r.content, /outcome of this operation is uncertain/);
+    assert.match(r.content, /Do not repeat it/);
+    assert.equal(r.is_error, true);
+  }
+  assert.equal(results[4].content, "Tool operation failed or denied.");
+  assert.equal(f.dispatched.length, 5, "each call dispatched exactly once");
+  assertValidSequence(f.requests[1].messages);
+});
+
+test("case A: a failed intent write means Stash is never called", async () => {
+  const f = await fixture({
+    script: [
+      uses([use("toolu_a", "propose_scene_changes", { sceneIds: ["1"] })]),
+    ],
+  });
+  const { runtime, done, id } = await started(f);
+  // Writes in a turn: 1 turn start, 2 journal, 3 dispatch intent.
+  failWrites(runtime, (n) => n === 3);
+  const finished = done();
+  await runtime.turn(id, "apply");
+  const turn = await finished;
+  assert.equal(turn.status, "failed");
+  assert.equal(turn.error, "STATE_WRITE_FAILED");
+  assert.equal(f.dispatched.length, 0);
+  const saved = await disk(f, id);
+  assert.deepEqual(
+    saved.turns[0].tools.map((t) => t.state),
+    ["not_dispatched"],
+  );
+  assert.ok(!JSON.stringify(saved).includes("EIO"));
+});
+
+test("case B: a stop after the intent write recovers as uncertain", async () => {
+  let snapshot;
+  const f = await fixture({
+    script: [
+      uses([use("toolu_a", "propose_scene_changes", { sceneIds: ["1"] })]),
+      text("x"),
+    ],
+  });
+  const { runtime, done, id } = await started(f);
+  const original = runtime.dispatch;
+  runtime.dispatch = async (p) => {
+    snapshot = await fs.readFile(file(f, id), "utf8"); // disk at the moment of dispatch
+    return original(p);
+  };
+  const finished = done();
+  await runtime.turn(id, "apply");
+  await finished;
+  assert.deepEqual(
+    JSON.parse(snapshot).turns[0].tools.map((t) => t.state),
+    ["dispatching"],
+  );
+  await fs.writeFile(file(f, id), snapshot); // the process died right there
+  const restarted = f.make().runtime;
+  await restarted.start();
+  const restored = await restarted.read(id);
+  assert.equal(restored.turns[0].status, "interrupted");
+  assert.deepEqual(
+    restored.turns[0].tools.map((t) => t.state),
+    ["uncertain"],
+  );
+  assert.equal(f.dispatched.length, 1, "recovery dispatched nothing");
+});
+
+test("case C: an executed operation is never reported as failed when its result cannot be prepared", async () => {
+  const circular = {};
+  circular.self = circular;
+  const values = {
+    big: { n: 10n },
+    circular,
+    huge: { text: "x".repeat(5000) },
+    fn: () => 1,
+  };
+  const f = await fixture({
+    script: [
+      uses([
+        use("toolu_1", "propose_scene_changes", { v: "big" }),
+        use("toolu_2", "propose_scene_changes", { v: "circular" }),
+        use("toolu_3", "propose_scene_changes", { v: "huge" }),
+        use("toolu_4", "propose_scene_changes", { v: "fn" }),
+        use("toolu_5", "propose_scene_changes", { v: "ok" }),
+      ]),
+      text("Reported."),
+    ],
+    limits: { toolResultBytes: 1000 },
+    dispatch: async (p) => values[p.arguments.v] ?? { id: "proposal-1" },
+  });
+  const { runtime, done, id } = await started(f);
+  const finished = done();
+  await runtime.turn(id, "apply");
+  assert.equal((await finished).status, "completed");
+  assert.equal(f.dispatched.length, 5, "nothing was retried");
+  const saved = await disk(f, id);
+  assert.deepEqual(
+    saved.turns[0].tools.map((t) => [t.state, t.error]),
+    [
+      ["completed_result_unavailable", "RESULT_UNSERIALIZABLE"],
+      ["completed_result_unavailable", "RESULT_UNSERIALIZABLE"],
+      ["completed_result_unavailable", "RESULT_TOO_LARGE"],
+      ["completed_result_unavailable", "RESULT_UNSERIALIZABLE"],
+      ["completed", undefined],
+    ],
+  );
+  const results = f.requests[1].messages[2].content;
+  for (const r of results.slice(0, 4)) {
+    assert.match(
+      r.content,
+      /This operation completed, but its result could not be returned/,
+    );
+    assert.match(r.content, /It did NOT fail\. Do not repeat it/);
+    assert.equal(r.is_error, undefined, "not presented as a failure");
+  }
+  assert.equal(results[4].content, JSON.stringify({ id: "proposal-1" }));
+  assertValidSequence(f.requests[1].messages);
+  assert.match(
+    (await runtime.read(id)).turns[0].tools[0].state,
+    /^completed_result_unavailable$/,
+  );
+});
+
+test("cases C/D: a history write failure after a successful dispatch never causes a retry", async () => {
+  // D: the outcome write succeeds, the combined tool_result message does not.
+  let f = await fixture({
+    script: [
+      uses([use("toolu_a", "propose_scene_changes", { sceneIds: ["1"] })]),
+      text("never"),
+    ],
+    dispatch: async () => ({ id: "proposal-7" }),
+  });
+  let { runtime, done, id } = await started(f);
+  // 1 start, 2 journal, 3 intent, 4 outcome+result, 5 combined message.
+  failWrites(runtime, (n) => n === 5);
+  let finished = done();
+  await runtime.turn(id, "apply");
+  let turn = await finished;
+  assert.equal(turn.status, "failed");
+  assert.equal(turn.error, "STATE_WRITE_FAILED");
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(
+    f.requests.length,
+    1,
+    "the model was not asked to continue on unsaved state",
+  );
+  let saved = await disk(f, id);
+  assert.equal(saved.turns[0].tools[0].state, "completed");
+  assert.ok(
+    saved.turns[0].tools[0].delivered || saved.turns[0].tools[0].result,
+  );
+  // Restart: completed stays completed, and is not replayed.
+  let again = f.make();
+  await again.runtime.start();
+  assert.equal(
+    (await again.runtime.read(id)).turns[0].tools[0].state,
+    "completed",
+  );
+  f.script.length = 0;
+  f.script.push(text("Checked."));
+  finished = again.done();
+  await again.runtime.turn(id, "what happened?");
+  assert.equal((await finished).status, "completed");
+  assert.equal(f.dispatched.length, 1);
+  assert.match(
+    f.requests.at(-1).messages[0].content,
+    /propose_scene_changes: completed/,
+  );
+  assert.equal(f.requests.at(-1).messages.length, 1);
+
+  // C: the outcome write itself fails, and so does every later write.
+  f = await fixture({
+    script: [
+      uses([use("toolu_a", "propose_scene_changes", { sceneIds: ["1"] })]),
+      text("never"),
+    ],
+    dispatch: async () => ({ id: "proposal-8" }),
+  });
+  ({ runtime, done, id } = await started(f));
+  failWrites(runtime, (n) => n >= 4);
+  finished = done();
+  await runtime.turn(id, "apply");
+  turn = await finished;
+  assert.equal(turn.status, "failed");
+  assert.equal(turn.error, "STATE_WRITE_FAILED");
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(
+    (await runtime.read(id)).turns[0].tools[0].state,
+    "completed",
+    "in memory the executed operation is not relabelled as failed",
+  );
+  saved = await disk(f, id);
+  assert.equal(
+    saved.turns[0].tools[0].state,
+    "dispatching",
+    "only the intent reached the disk",
+  );
+  again = f.make();
+  await again.runtime.start();
+  const restored = await again.runtime.read(id);
+  assert.equal(restored.turns[0].status, "interrupted");
+  assert.equal(
+    restored.turns[0].tools[0].state,
+    "uncertain",
+    "an unrecorded outcome is uncertain, never 'failed' or 'not run'",
+  );
+  f.script.length = 0;
+  f.script.push(text("Checked."));
+  finished = again.done();
+  await again.runtime.turn(id, "status?");
+  await finished;
+  assert.equal(f.dispatched.length, 1);
+  assert.match(
+    f.requests.at(-1).messages[0].content,
+    /propose_scene_changes: outcome uncertain, needs reconciliation/,
+  );
+});
+
+test("a stop between the calls of one batch leaves an exact, non-replayable record", async () => {
+  let snapshot;
+  const f = await fixture({
+    script: [
+      uses([
+        use("toolu_1", "get_scene", { id: "1" }),
+        use("toolu_2", "propose_scene_changes", { sceneIds: ["1"] }),
+        use("toolu_3", "propose_scene_changes", { sceneIds: ["2"] }),
+      ]),
+      text("x"),
+    ],
+  });
+  const { runtime, done, id } = await started(f);
+  const original = runtime.dispatch;
+  runtime.dispatch = async (p) => {
+    if (p.callId === "toolu_2")
+      snapshot = await fs.readFile(file(f, id), "utf8");
+    return original(p);
+  };
+  let finished = done();
+  await runtime.turn(id, "apply both");
+  await finished;
+  await fs.writeFile(file(f, id), snapshot); // stopped during the second call
+  const dispatchedBefore = f.dispatched.length;
+  const again = f.make();
+  await again.runtime.start();
+  const restored = await again.runtime.read(id);
+  assert.equal(restored.turns[0].status, "interrupted");
+  assert.deepEqual(
+    restored.turns[0].tools.map((t) => [t.name, t.state]),
+    [
+      ["get_scene", "completed"],
+      ["propose_scene_changes", "uncertain"],
+      ["propose_scene_changes", "not_dispatched"],
+    ],
+  );
+  assert.equal(
+    restored.turns[0].tools[0].result.content,
+    JSON.stringify({ ok: { id: "1" } }),
+    "a recorded result is kept, not discarded",
+  );
+  // No tool_result message was invented for the unfinished batch.
+  assert.deepEqual(
+    restored.turns[0].messages.map((m) => m.role),
+    ["user", "assistant"],
+  );
+  // A later request cannot replay it, and the model is told exactly what is known.
+  f.script.length = 0;
+  f.script.push(text("I will check the status first."));
+  finished = again.done();
+  await again.runtime.turn(id, "please continue where you left off");
+  assert.equal((await finished).status, "completed");
+  assert.equal(
+    f.dispatched.length,
+    dispatchedBefore,
+    "nothing was dispatched by recovery",
+  );
+  const request = f.requests.at(-1);
+  assert.equal(request.messages.length, 1);
+  assertValidSequence(request.messages);
+  const note = request.messages[0].content;
+  assert.match(
+    note,
+    /get_scene: completed; propose_scene_changes: outcome uncertain, needs reconciliation; propose_scene_changes: not attempted/,
+  );
+  assert.match(note, /A missing result is not evidence that nothing happened/);
+  assert.match(note, /it approves and authorizes nothing/);
+  assert.doesNotMatch(
+    note,
+    /"ok"/,
+    "stored results are not injected through the note",
+  );
+  // The note is sent once; the following turn is an ordinary continuation.
+  f.script.push(text("Next."));
+  finished = again.done();
+  await again.runtime.turn(id, "thanks");
+  await finished;
+  const next = f.requests.at(-1).messages;
+  assertValidSequence(next);
+  assert.equal(
+    next.filter(
+      (m) => typeof m.content === "string" && m.content.includes("system note"),
+    ).length,
+    1,
+  );
+});
+
+test("case E: a completed multi-tool turn is a valid sequence and its journal is settled", async () => {
+  const f = await fixture({
+    script: [
+      uses([
+        use("toolu_1", "get_scene", { id: "1" }),
+        use("toolu_2", "get_scene", { id: "2" }),
+      ]),
+      uses([use("toolu_3", "propose_scene_changes", { sceneIds: ["1"] })]),
+      text("All done."),
+      text("Follow-up."),
+    ],
+  });
+  const { runtime, done, id } = await started(f);
+  let finished = done();
+  await runtime.turn(id, "do it");
+  assert.equal((await finished).status, "completed");
+  const saved = await disk(f, id);
+  assert.deepEqual(
+    saved.turns[0].tools.map((t) => [t.state, t.delivered, "result" in t]),
+    [
+      ["completed", true, false],
+      ["completed", true, false],
+      ["completed", true, false],
+    ],
+    "each result lives once, in the saved tool_result message",
+  );
+  assertValidSequence(saved.turns[0].messages);
+  finished = done();
+  await runtime.turn(id, "and then?");
+  await finished;
+  assertValidSequence(f.requests.at(-1).messages);
+  assert.equal(f.requests.at(-1).messages.length, 7);
+});
+
+test("transcripts reject malformed journal records", async () => {
+  const f = await fixture();
+  const { runtime, id } = await started(f);
+  const base = await disk(f, id);
+  const turn = (tool) => ({
+    id: "t1",
+    status: "interrupted",
+    startedAt: 1,
+    text: "x",
+    messages: [{ role: "user", content: "x" }],
+    items: [],
+    tools: [tool],
+  });
+  const ok = {
+    id: "toolu_a",
+    name: "get_scene",
+    state: "completed_result_unavailable",
+    error: "RESULT_TOO_LARGE",
+    delivered: true,
+  };
+  await fs.writeFile(
+    file(f, id),
+    JSON.stringify({ ...base, turns: [turn(ok)] }),
+  );
+  let fresh = f.make().runtime;
+  await fresh.start();
+  assert.equal(
+    (await fresh.read(id)).turns[0].tools[0].state,
+    "completed_result_unavailable",
+  );
+  for (const bad of [
+    { ...ok, state: "done" },
+    { ...ok, error: "lower case detail C:\\path" },
+    { ...ok, result: { content: 5 } },
+    { ...ok, result: { content: "x", extra: true } },
+    { ...ok, delivered: "yes" },
+    { ...ok, unexpected: 1 },
+  ]) {
+    await fs.writeFile(
+      file(f, id),
+      JSON.stringify({ ...base, turns: [turn(bad)] }),
+    );
+    fresh = f.make().runtime;
+    await fresh.start();
+    await assert.rejects(fresh.resume(id), /CLAUDE_HISTORY_CORRUPT/);
+  }
+});
+
+test("unknown and retired lifecycles are never a default or a usable model", async () => {
+  const models = [
+    {
+      id: "m-unknown",
+      lifecycle: "unknown",
+      line: "opus",
+      createdAt: "2027-01-01",
+    },
+    {
+      id: "m-retired",
+      lifecycle: "retired",
+      line: "opus",
+      createdAt: "2027-02-01",
+    },
+    {
+      id: "m-deprecated",
+      lifecycle: "deprecated",
+      line: "sonnet",
+      createdAt: "2025-01-01",
+    },
+    {
+      id: "m-active",
+      lifecycle: "active",
+      line: "haiku",
+      createdAt: "2024-01-01",
+    },
+  ];
+  assert.equal(chooseDefaultModel(models), "m-active");
+  assert.equal(chooseDefaultModel(models.slice(0, 3)), "m-deprecated");
+  assert.equal(chooseDefaultModel(models.slice(0, 2)), null);
+  assert.equal(chooseDefaultModel([models[0]]), null);
+  const f = await fixture();
+  f.api.models = models;
+  const runtime = f.make().runtime;
+  await runtime.start();
+  assert.equal(runtime.snapshot().defaultModel, "m-active");
+  assert.equal(runtime.usable("m-active"), true);
+  assert.equal(runtime.usable("m-deprecated"), true);
+  for (const id of ["m-unknown", "m-retired", "m-absent"]) {
+    assert.equal(runtime.usable(id), false);
+    await assert.rejects(
+      runtime.create({ model: id, tools: CATALOG, toolSchema: 10 }),
+      /CLAUDE_MODEL_UNAVAILABLE/,
+    );
+  }
+  assert.equal(
+    runtime.snapshot().models.find((m) => m.id === "m-unknown").lifecycle,
+    "unknown",
+    "reported honestly, not relabelled as active",
+  );
 });

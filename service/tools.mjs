@@ -10,6 +10,28 @@ const s = { type: "string" },
     uniqueItems: true,
   };
 export const TOOL_SCHEMA = 10;
+// Tools that only read. Every other tool can create or change durable state
+// (a proposal, an audit or cleanup job, a review request, a presentation or a
+// reconciliation), so a failure there may not mean that nothing happened. A
+// tool missing from this list is treated as able to have an effect.
+export const READ_ONLY_TOOLS = Object.freeze([
+  "read_scene_tag_audit",
+  "read_scene_tag_cleanup",
+  "review_scenes",
+  "get_scene_characters",
+  "get_library_health_snapshot",
+  "find_library_attention_items",
+  "resolve_descriptors",
+  "get_plugin_capabilities",
+  "read_descriptor_review",
+  "read_variant_family",
+  "read_scene_preferences",
+  "stash_status",
+  "find_scenes",
+  "get_scene",
+  "find_metadata_entities",
+  "list_supported_operations",
+]);
 const search = {
   title: s,
   ids: arr,

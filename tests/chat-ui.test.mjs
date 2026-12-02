@@ -670,6 +670,7 @@ const providerState = (overrides = {}) => ({
       models: [
         { id: "claude-opus-new", name: "Opus New", lifecycle: "active" },
         { id: "claude-old", name: "Old", lifecycle: "deprecated" },
+        { id: "claude-odd", name: "Odd", lifecycle: "unknown" },
       ],
     },
     codex: { state: "offline", configured: false, error: "CODEX_UNAVAILABLE" },
@@ -707,6 +708,22 @@ test("provider panel: Claude default, model choice pinned to the new conversatio
   assert.match(ui.text(), /Claude: Connected · default for new conversations/);
   assert.match(ui.text(), /Codex: Unavailable/);
   assert.match(ui.text(), /Old \(claude-old\) · deprecated/);
+  const odd = ui
+    .nodes()
+    .find((n) => n.type === "option" && n.props.value === "claude-odd");
+  assert.equal(
+    odd.props.disabled,
+    true,
+    "an unverified model cannot be chosen",
+  );
+  assert.match(odd.children.join(""), /lifecycle unverified, not selectable/);
+  assert.equal(
+    ui
+      .nodes()
+      .find((n) => n.type === "option" && n.props.value === "claude-old").props
+      .disabled,
+    false,
+  );
   const select = (label) =>
     ui.nodes().find((n) => n.props["aria-label"] === label);
   select("Claude model").props.onChange({ target: { value: "claude-old" } });

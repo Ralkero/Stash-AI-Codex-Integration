@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { getEventListeners } from "node:events";
+import { execFile } from "node:child_process";
 import {
   AnthropicApi,
   ANTHROPIC_VERSION,
+  boundedJson,
   classify,
 } from "../service/anthropic-api.mjs";
 import { ClaudeCredential } from "../service/claude-credential.mjs";
@@ -369,7 +372,7 @@ test("model discovery paginates, keeps lifecycle and drops retired or malformed 
     [
       ["claude-new", "Claude New", "active"],
       ["claude-old", "Claude Old", "deprecated"],
-      ["claude-plain", "claude-plain", "active"],
+      ["claude-plain", "claude-plain", "unknown"],
     ],
   );
   await assert.rejects(
@@ -428,4 +431,223 @@ test("credential store: missing, plain, protected and corrupt records", async ()
   });
   assert.equal(await windows.load(), KEY);
   await fs.rm(dir, { recursive: true, force: true });
+});
+
+// A fetch that never answers until its signal aborts, like a stalled server.
+const stalledFetch = () => (_url, init) =>
+  new Promise((_resolve, reject) =>
+    init.signal.addEventListener("abort", () =>
+      reject(new DOMException("aborted", "AbortError")),
+    ),
+  );
+
+test("deadlines and abort listeners are released by every outcome and never accumulate", async () => {
+  const control = new AbortController();
+  const listeners = () => getEventListeners(control.signal, "abort").length;
+  // Completed normally: the deadline is cleared, not left to fire later.
+  const ok = api(async () => streamResponse(textStream()), { headerMs: 40 });
+  for (let i = 0; i < 25; i++)
+    await ok.streamMessage({ key: KEY, body: {}, signal: control.signal });
+  assert.equal(ok.deadlines, 0);
+  assert.equal(listeners(), 0);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(control.signal.aborted, false, "no stale deadline fired");
+  // Failed status, protocol failure and model discovery.
+  const bad = api(async () => errorResponse(400, "invalid_request_error"));
+  for (let i = 0; i < 10; i++)
+    await assert.rejects(
+      bad.streamMessage({ key: KEY, body: {}, signal: control.signal }),
+    );
+  assert.equal(bad.deadlines, 0);
+  const models = api(
+    async () =>
+      new Response(JSON.stringify({ data: [], has_more: false }), {
+        status: 200,
+      }),
+  );
+  for (let i = 0; i < 10; i++)
+    await models.listModels({ key: KEY, signal: control.signal });
+  assert.equal(models.deadlines, 0);
+  // Timed out.
+  const slow = api(stalledFetch(), { headerMs: 15 });
+  for (let i = 0; i < 5; i++)
+    await assert.rejects(
+      slow.streamMessage({ key: KEY, body: {}, signal: control.signal }),
+      /CLAUDE_TIMEOUT/,
+    );
+  assert.equal(slow.deadlines, 0);
+  assert.equal(listeners(), 0);
+  // Cancelled: prompt, and distinct from a timeout.
+  const waiting = api(stalledFetch(), { headerMs: 60000 });
+  const started = Date.now();
+  const pending = waiting.streamMessage({
+    key: KEY,
+    body: {},
+    signal: control.signal,
+  });
+  setTimeout(() => control.abort(), 10);
+  await assert.rejects(pending, /^Error: CANCELLED$/);
+  assert.ok(Date.now() - started < 2000, "cancellation is prompt");
+  assert.equal(waiting.deadlines, 0);
+  assert.equal(listeners(), 0);
+  await assert.rejects(
+    waiting.streamMessage({ key: KEY, body: {}, signal: control.signal }),
+    /CANCELLED/,
+    "an already-cancelled signal never starts a request",
+  );
+  assert.equal(waiting.deadlines, 0);
+});
+
+test("an awaited deadline keeps the process alive until it resolves", async () => {
+  // A separate process with nothing else holding its event loop open. With an
+  // unreferenced deadline timer it exits before the await settles.
+  const module = new URL("../service/anthropic-api.mjs", import.meta.url).href;
+  const script = `
+    import { AnthropicApi } from ${JSON.stringify(module)};
+    const api = new AnthropicApi({
+      limits: { headerMs: 150 },
+      fetchImpl: (_url, init) =>
+        new Promise((_resolve, reject) =>
+          init.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+        ),
+    });
+    try {
+      await api.streamMessage({ key: "disposable-fixture-key-000000", body: {} });
+      console.log("RESOLVED");
+    } catch (error) {
+      console.log("OUTCOME " + error.message);
+    }
+  `;
+  const { code, stdout } = await new Promise((resolve) =>
+    execFile(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { timeout: 30000, windowsHide: true },
+      (error, stdout) => resolve({ code: error?.code ?? 0, stdout }),
+    ),
+  );
+  assert.equal(stdout.trim(), "OUTCOME CLAUDE_TIMEOUT");
+  assert.equal(code, 0);
+});
+
+test("error bodies are read under a byte limit and never buffered whole", async () => {
+  const body = (bytes, { endless = false } = {}) => {
+    const state = { pulled: 0, cancelled: false };
+    const stream = new ReadableStream(
+      {
+        pull(controller) {
+          const next = bytes.subarray(state.pulled, state.pulled + 1024);
+          if (next.length) {
+            state.pulled += next.length;
+            controller.enqueue(next);
+          } else if (endless) {
+            state.pulled += 1024;
+            controller.enqueue(new Uint8Array(1024).fill(120));
+          } else controller.close();
+        },
+        cancel() {
+          state.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { res: { body: stream }, state };
+  };
+  const json = (size) => {
+    const base = '{"error":{"type":"overloaded_error","message":"';
+    return encoder.encode(base + "x".repeat(size - base.length - 3) + '"}}');
+  };
+  // Ordinary error body.
+  let b = body(json(300));
+  assert.equal((await boundedJson(b.res, 4096)).error.type, "overloaded_error");
+  // Exactly at the limit is accepted; one byte over is refused.
+  b = body(json(4096));
+  assert.equal((await boundedJson(b.res, 4096)).error.type, "overloaded_error");
+  b = body(json(4097));
+  assert.equal(await boundedJson(b.res, 4096), null);
+  // Malformed and empty bodies are safe.
+  assert.equal(await boundedJson(body(encoder.encode("{not json")).res), null);
+  assert.equal(await boundedJson(body(new Uint8Array()).res), null);
+  assert.equal(await boundedJson({ body: null }), null);
+  // A huge body: reading stops at the limit and the body is cancelled.
+  b = body(new Uint8Array(), { endless: true });
+  assert.equal(await boundedJson(b.res, 4096), null);
+  assert.ok(b.state.cancelled, "the oversized body was cancelled");
+  assert.ok(
+    b.state.pulled <= 4096 + 2048,
+    "it was not consumed past the limit",
+  );
+  // Through the client: classified by status alone, nothing leaked, no retry.
+  let calls = 0;
+  b = body(new Uint8Array(), { endless: true });
+  const client = api(
+    async () => {
+      calls++;
+      return {
+        ok: false,
+        status: 400,
+        headers: new Headers(),
+        body: b.res.body,
+      };
+    },
+    { errorBytes: 4096 },
+  );
+  await assert.rejects(
+    client.streamMessage({ key: KEY, body: {} }),
+    (e) =>
+      e.message === "CLAUDE_REQUEST_REJECTED" &&
+      !String(e.stack).includes("SECRET"),
+  );
+  assert.equal(calls, 1);
+  assert.ok(b.state.cancelled);
+  assert.equal(client.deadlines, 0);
+  // Cancelling while an oversized body is being read ends promptly.
+  const control = new AbortController();
+  b = body(new Uint8Array(), { endless: true });
+  const slow = api(
+    async () => {
+      setTimeout(() => control.abort(), 5);
+      return {
+        ok: false,
+        status: 500,
+        headers: new Headers(),
+        body: b.res.body,
+      };
+    },
+    { errorBytes: 4096, attempts: 3, retryCapMs: 60000 },
+  );
+  await assert.rejects(
+    slow.streamMessage({ key: KEY, body: {}, signal: control.signal }),
+    /CANCELLED/,
+  );
+  assert.equal(slow.deadlines, 0);
+});
+
+test("model lifecycle: only documented stages are trusted", async () => {
+  const data = [
+    { id: "m-active", lifecycle: "active" },
+    { id: "m-deprecated", lifecycle: "deprecated" },
+    { id: "m-retired", lifecycle: "retired" },
+    { id: "m-sunset", lifecycle: "sunset" },
+    { id: "m-missing" },
+    { id: "m-null", lifecycle: null },
+    { id: "m-case", lifecycle: "Active" },
+    { id: "m-object", lifecycle: { stage: "active" } },
+  ];
+  const models = await api(
+    async () =>
+      new Response(JSON.stringify({ data, has_more: false }), { status: 200 }),
+  ).listModels({ key: KEY });
+  assert.deepEqual(
+    models.map((m) => [m.id, m.lifecycle]),
+    [
+      ["m-active", "active"],
+      ["m-deprecated", "deprecated"],
+      ["m-sunset", "unknown"],
+      ["m-missing", "unknown"],
+      ["m-null", "unknown"],
+      ["m-case", "unknown"],
+      ["m-object", "unknown"],
+    ],
+  );
 });

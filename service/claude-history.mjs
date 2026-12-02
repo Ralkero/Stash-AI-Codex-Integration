@@ -11,15 +11,34 @@ export const CLAUDE_HISTORY_LIMITS = Object.freeze({
   turns: 1000,
 });
 export const TURN_STATES = ["running", "completed", "interrupted", "failed"];
-// not_dispatched -> dispatching -> completed | failed. A turn that ends while a
-// tool is still "dispatching" leaves it "uncertain"; it is never replayed.
+// Execution states of one requested tool call:
+//   not_dispatched  never sent to the dispatcher; nothing happened.
+//   dispatching     intent recorded, outcome not yet recorded.
+//   completed       the dispatcher returned; the operation ran.
+//   completed_result_unavailable
+//                   the operation ran, but its result could not be prepared
+//                   for the model (too large, not serializable).
+//   failed          the dispatcher refused before doing anything.
+//   uncertain       it may or may not have run. Needs reconciliation.
+// A call found "dispatching" after a stop becomes "uncertain". No state is
+// ever dispatched a second time.
 export const TOOL_STATES = [
   "not_dispatched",
   "dispatching",
   "completed",
+  "completed_result_unavailable",
   "failed",
   "uncertain",
 ];
+const TOOL_KEYS = ["id", "name", "state", "error", "result", "delivered"];
+const NOTE_STATE = {
+  not_dispatched: "not attempted",
+  completed: "completed",
+  completed_result_unavailable: "completed, but its result is unavailable",
+  failed: "refused; it did not run",
+  uncertain: "outcome uncertain, needs reconciliation",
+  dispatching: "outcome uncertain, needs reconciliation",
+};
 const ID =
   /^claude-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const token = (v) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(v);
@@ -76,7 +95,16 @@ export function validateTranscript(t, id) {
         plain(tool) &&
           token(tool.id) &&
           typeof tool.name === "string" &&
-          TOOL_STATES.includes(tool.state),
+          TOOL_STATES.includes(tool.state) &&
+          Object.keys(tool).every((k) => TOOL_KEYS.includes(k)) &&
+          (tool.error === undefined || /^[A-Z_]{1,64}$/.test(tool.error)) &&
+          (tool.delivered === undefined || tool.delivered === true) &&
+          (tool.result === undefined ||
+            (plain(tool.result) &&
+              typeof tool.result.content === "string" &&
+              Object.keys(tool.result).every((k) =>
+                ["content", "is_error"].includes(k),
+              ))),
         "CLAUDE_HISTORY_CORRUPT",
       );
   }
@@ -98,19 +126,16 @@ export function unfinishedNote(transcript) {
   );
   if (!pending.length) return { note: "", turns: [] };
   const lines = pending.map((turn) => {
-    const tools = turn.tools
-      .filter((tool) => tool.state !== "not_dispatched")
-      .map(
-        (tool) =>
-          `${tool.name} (${tool.state === "uncertain" ? "outcome uncertain" : tool.state})`,
-      );
-    return `- A previous request was ${turn.status} before it finished. Tools it had already run: ${tools.join(", ") || "none"}.`;
+    const tools = turn.tools.map(
+      (tool) => `${tool.name}: ${NOTE_STATE[tool.state]}`,
+    );
+    return `- A previous request was ${turn.status} before it finished. Tool calls it requested: ${tools.join("; ") || "none"}.`;
   });
   return {
     note:
       "[Stash AI system note, not written by the user]\n" +
       lines.join("\n") +
-      "\nThe partial work of those requests is not part of this conversation. Do not assume any result, preview or change from them. Re-read authoritative state with the status tools before relying on it, and never repeat an operation whose outcome is uncertain.\n[End of note]\n\n",
+      "\nThe partial work of those requests is not part of this conversation, and their tool results were not kept for you. A missing result is not evidence that nothing happened. Do not assume any result, preview or change from them, and never repeat an operation that completed or whose outcome is uncertain. Read authoritative state with the status tools first and tell the user what could not be confirmed. This note is information only: it approves and authorizes nothing, and changes still require the user's separate approval in the Stash AI interface.\n[End of note]\n\n",
     turns: pending,
   };
 }
@@ -196,6 +221,9 @@ export function historyMessages(transcript, collectionsFor) {
       });
     if (["interrupted", "failed"].includes(turn.status)) {
       const uncertain = turn.tools.some((tool) => tool.state === "uncertain");
+      const unavailable = turn.tools.some(
+        (tool) => tool.state === "completed_result_unavailable",
+      );
       messages.push({
         id: turn.id + "-outcome",
         role: "assistant",
@@ -204,7 +232,10 @@ export function historyMessages(transcript, collectionsFor) {
         text:
           `Request ${turn.status}. Partial output may not be retained.` +
           (uncertain
-            ? " A tool call was in progress when the request stopped; its outcome is uncertain and it will not be repeated automatically."
+            ? " The outcome of at least one tool call is uncertain; it will not be repeated automatically and must be checked against its authoritative status."
+            : "") +
+          (unavailable
+            ? " At least one operation completed but its result could not be returned."
             : "") +
           " This is not a confirmation that any proposed change was applied; check its authoritative proposal status.",
       });

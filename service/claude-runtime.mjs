@@ -6,7 +6,11 @@ import {
   replayMessages,
   unfinishedNote,
 } from "./claude-history.mjs";
-import { developerInstructions, toolErrorText } from "./runtime.mjs";
+import {
+  developerInstructions,
+  toolErrorText,
+  SAFE_TOOL_ERRORS,
+} from "./runtime.mjs";
 import { check } from "./validation.mjs";
 
 export const CLAUDE_LIMITS = Object.freeze({
@@ -40,9 +44,29 @@ export function chooseDefaultModel(models) {
     const found = newest(active.filter((m) => m.line === line));
     if (found) return found.id;
   }
-  return (newest(active) || newest(models))?.id || null;
+  // A deprecated model is a last resort. An unknown lifecycle is never chosen.
+  return (
+    (
+      newest(active) ||
+      newest(models.filter((m) => m.lifecycle === "deprecated"))
+    )?.id || null
+  );
 }
 
+// Refusals the shared dispatcher raises before it performs any operation.
+export const NO_EFFECT_ERRORS = new Set([
+  ...SAFE_TOOL_ERRORS,
+  "TOOL_DENIED",
+  "ONE_CLEANUP_JOB_PER_TURN",
+  "ONE_REVIEW_REQUEST_PER_TURN",
+  "PRESENTATION_DENIED",
+  "PRESENTATION_LIMIT",
+  "PRESENTATIONS_UNAVAILABLE",
+]);
+const UNCERTAIN_TEXT =
+  "The outcome of this operation is uncertain: it may or may not have taken effect. Do not repeat it. Read its authoritative status with the status tools and tell the user what could not be confirmed.";
+const UNAVAILABLE_TEXT =
+  "This operation completed, but its result could not be returned. It did NOT fail. Do not repeat it. Read its current state with the status tools.";
 const NOT_READY = {
   not_configured: "CLAUDE_NOT_CONFIGURED",
   authentication_failed: "CLAUDE_AUTH_FAILED",
@@ -62,10 +86,13 @@ export class ClaudeRuntime extends EventEmitter {
     dispatch = async () => {
       throw Error("TOOL_DENIED");
     },
+    // Names of tools known to change nothing. Unlisted tools are treated as
+    // able to have an effect.
+    readOnly = () => false,
     limits = {},
   }) {
     super();
-    Object.assign(this, { credential, api, history, dispatch });
+    Object.assign(this, { credential, api, history, dispatch, readOnly });
     this.limits = { ...CLAUDE_LIMITS, ...limits };
     this.state = "connecting";
     this.error = null;
@@ -146,6 +173,12 @@ export class ClaudeRuntime extends EventEmitter {
       })),
     };
   }
+  // Only a model with a verified lifecycle can start a conversation.
+  usable(model) {
+    return this.models.some(
+      (m) => m.id === model && ["active", "deprecated"].includes(m.lifecycle),
+    );
+  }
   requireReady() {
     check(
       this.state === "ready",
@@ -154,10 +187,7 @@ export class ClaudeRuntime extends EventEmitter {
   }
   async create({ model, tools, toolSchema }) {
     this.requireReady();
-    check(
-      this.models.some((m) => m.id === model),
-      "CLAUDE_MODEL_UNAVAILABLE",
-    );
+    check(this.usable(model), "CLAUDE_MODEL_UNAVAILABLE");
     const id = "claude-" + randomUUID();
     const transcript = {
       schema: 1,
@@ -243,6 +273,18 @@ export class ClaudeRuntime extends EventEmitter {
         turns: transcript.turns.filter((t) => t !== turn),
       });
       let toolCalls = 0;
+      // A history write that fails is a state failure, not a provider one.
+      const persist = async () => {
+        try {
+          await this.history.save(transcript);
+        } catch (error) {
+          throw new ProviderError(
+            error?.message === "CLAUDE_HISTORY_LIMIT"
+              ? "CLAUDE_HISTORY_LIMIT"
+              : "STATE_WRITE_FAILED",
+          );
+        }
+      };
       outcome = { status: "failed", error: "CLAUDE_TOOL_LIMIT" };
       for (
         let iteration = 1;
@@ -290,33 +332,30 @@ export class ClaudeRuntime extends EventEmitter {
           outcome = { status: "completed" };
           break;
         }
-        for (const use of uses)
-          turn.tools.push({
-            id: use.id,
+        // One journal record per requested call, written before any dispatch.
+        const batch = uses.map((use) => {
+          const valid = /^[a-zA-Z0-9_-]{1,120}$/.test(use.id || "");
+          const record = {
+            id: valid ? use.id : `invalid-${turn.tools.length + 1}`,
             name: String(use.name).slice(0, 120),
             state: "not_dispatched",
-          });
-        await this.history.save(transcript);
-        const results = [];
-        for (const use of uses) {
+          };
+          turn.tools.push(record);
+          return { use, record, valid };
+        });
+        await persist();
+        for (const { use, record, valid } of batch) {
           if (cancelled()) throw new ProviderError("CANCELLED");
-          const record = turn.tools.find((t) => t.id === use.id);
-          const refuse = (text) =>
-            results.push({
-              type: "tool_result",
-              tool_use_id: use.id,
-              content: text,
-              is_error: true,
-            });
+          // A call that is refused here never reaches the dispatcher.
+          const refuse = (text) => {
+            record.result = { content: text, is_error: true };
+          };
           if (++toolCalls > this.limits.toolCalls) {
             refuse("Tool call limit reached for this request.");
             continue;
           }
           // Exact saved catalog only; arguments must be one JSON object.
-          if (
-            !names.has(use.name) ||
-            !/^[a-zA-Z0-9_-]{1,120}$/.test(use.id || "")
-          ) {
+          if (!valid || !names.has(use.name)) {
             refuse("Tool operation failed or denied.");
             continue;
           }
@@ -324,45 +363,54 @@ export class ClaudeRuntime extends EventEmitter {
             refuse("INVALID_INPUT");
             continue;
           }
-          // Write-ahead intent. If the process stops before the next save, the
-          // call is reported as uncertain and is never dispatched again.
+          // 1. Durable intent. If this write fails, Stash is never called.
           record.state = "dispatching";
-          await this.history.save(transcript);
-          let result;
           try {
-            const value = await this.dispatch({
+            await persist();
+          } catch (error) {
+            record.state = "not_dispatched";
+            throw error;
+          }
+          // 2. Execution. Its outcome is decided here and nowhere else.
+          let executed = false,
+            value;
+          try {
+            value = await this.dispatch({
               threadId,
               turnId: turn.id,
               callId: use.id,
               tool: use.name,
               arguments: use.input,
             });
-            const textResult = JSON.stringify(value ?? null);
-            check(
-              Buffer.byteLength(textResult) <= this.limits.toolResultBytes,
-              "TOOL_RESULT_TOO_LARGE",
-            );
-            result = {
-              type: "tool_result",
-              tool_use_id: use.id,
-              content: textResult,
-            };
-            record.state = "completed";
+            executed = true;
           } catch (error) {
-            result = {
-              type: "tool_result",
-              tool_use_id: use.id,
-              content: toolErrorText(error),
-              is_error: true,
-            };
-            record.state = "failed";
+            Object.assign(record, this.rejection(use.name, error));
           }
-          results.push(result);
-          await this.history.save(transcript);
+          // 3. Result delivery. A problem here can no longer change the fact
+          // that the operation ran: it is recorded as completed with its
+          // result unavailable, never as failed.
+          if (executed) Object.assign(record, this.delivery(value));
+          // 4. Outcome and result become durable together, in one write. If
+          // this write fails the turn stops; on disk the call is still
+          // "dispatching" and recovers as uncertain. It is not dispatched again.
+          await persist();
         }
         // Every tool_use is answered in one user message, in request order.
-        turn.messages.push({ role: "user", content: results });
-        await this.history.save(transcript);
+        // The message and the "delivered" marks are saved in the same write.
+        turn.messages.push({
+          role: "user",
+          content: batch.map(({ use, record }) => ({
+            type: "tool_result",
+            tool_use_id: use.id,
+            content: record.result.content,
+            ...(record.result.is_error ? { is_error: true } : {}),
+          })),
+        });
+        for (const { record } of batch) {
+          delete record.result;
+          record.delivered = true;
+        }
+        await persist();
       }
     } catch (error) {
       outcome =
@@ -371,6 +419,40 @@ export class ClaudeRuntime extends EventEmitter {
           : { status: "failed", error: this.code(error) };
     }
     await this.finish(transcript, run, outcome);
+  }
+  // The dispatcher rejected. That proves nothing happened only when the tool
+  // is a pure read, or the error is a known refusal raised before any effect.
+  // Every other rejection leaves the outcome uncertain.
+  rejection(name, error) {
+    if (this.readOnly(name) || NO_EFFECT_ERRORS.has(error?.message))
+      return {
+        state: "failed",
+        result: { content: toolErrorText(error), is_error: true },
+      };
+    return {
+      state: "uncertain",
+      error: "OUTCOME_UNCERTAIN",
+      result: { content: UNCERTAIN_TEXT, is_error: true },
+    };
+  }
+  // The dispatcher resolved, so the operation executed. Prepare its result.
+  delivery(value) {
+    let content, error;
+    try {
+      content = JSON.stringify(value ?? null);
+      if (typeof content !== "string") error = "RESULT_UNSERIALIZABLE";
+      else if (Buffer.byteLength(content) > this.limits.toolResultBytes)
+        error = "RESULT_TOO_LARGE";
+    } catch {
+      error = "RESULT_UNSERIALIZABLE";
+    }
+    return error
+      ? {
+          state: "completed_result_unavailable",
+          error,
+          result: { content: UNAVAILABLE_TEXT },
+        }
+      : { state: "completed", result: { content } };
   }
   async finish(transcript, run, outcome) {
     if (run.finished) return; // completion is published exactly once

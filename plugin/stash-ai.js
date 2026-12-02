@@ -9,7 +9,7 @@
   const KEY = "stash.aiCommandCenter.pairing.v1",
     LAST = "stash.aiCommandCenter.lastThread.v1";
   let lastStatus = {
-    version: "0.13.0",
+    version: "0.13.1",
     runtimeState: "not_connected",
     authenticated: false,
     stashReachable: false,
@@ -774,9 +774,18 @@
                   ? claudeModels.map((m) =>
                       h(
                         "option",
-                        { key: m.id, value: m.id },
+                        {
+                          key: m.id,
+                          value: m.id,
+                          // Only a verified lifecycle can be chosen.
+                          disabled: m.lifecycle === "unknown",
+                        },
                         `${m.name} (${m.id})` +
-                          (m.lifecycle === "deprecated" ? " · deprecated" : ""),
+                          (m.lifecycle === "deprecated"
+                            ? " · deprecated"
+                            : m.lifecycle === "unknown"
+                              ? " · lifecycle unverified, not selectable"
+                              : ""),
                       ),
                     )
                   : h("option", { value: "" }, "No models discovered"),
@@ -1419,7 +1428,7 @@
     },
   ]);
   window.StashAICommandCenter = {
-    version: "0.13.0",
+    version: "0.13.1",
     apiVersion: 1,
     route,
     status: () => ({
@@ -1443,7 +1452,7 @@
         id: "ai-command-center",
         apiVersion: 1,
         pluginId: "stash-ai-command-center",
-        version: "0.13.0",
+        version: "0.13.1",
         schemaVersion: 10,
         api: window.StashAICommandCenter,
       });

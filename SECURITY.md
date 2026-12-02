@@ -1,5 +1,47 @@
 # Security boundary
 
+## v0.13.1 execution honesty and credential verification
+
+**An operation is never misreported.** The transcript records what the
+dispatcher did, not what could be shown to the model. A result that is too
+large or cannot be serialized or saved does not turn a completed operation
+into a failed one. A rejection is called a failure only when the tool is a pure
+read or the error is a known pre-effect refusal; otherwise it is uncertain. A
+missing result is never treated as proof that nothing happened, and the
+companion never dispatches a recorded call a second time.
+
+**Recovery grants nothing.** The recovery note is plain information inside the
+user message. It names tool states only, carries no stored results, and says
+that it approves and authorizes nothing. Approval remains an authenticated UI
+operation outside the tool catalog.
+
+**Sanitized journal.** Journal error fields are fixed codes
+(`OUTCOME_UNCERTAIN`, `RESULT_TOO_LARGE`, `RESULT_UNSERIALIZABLE`). Raw
+exception text, paths and GraphQL never reach the transcript, the model or the
+browser. Transcript validation rejects a journal record with unknown keys,
+states or free-text errors.
+
+**Bounded provider errors.** A provider error body is read under a 64 KiB
+limit while streaming and cancelled when it exceeds it. It is used only to
+choose a fixed code.
+
+**Model lifecycle.** A model whose lifecycle is not one of the documented
+values is shown as unverified, is never chosen as a default and cannot start a
+conversation.
+
+**DPAPI, verified on Windows CI.** The automated suite runs the real helper and
+the real decrypt path on the Windows runner with a disposable key: protect,
+recover exactly, replace, remove, and reject damaged or malformed blobs. The
+key and the encrypted blob are never printed.
+
+Account binding: the stored key can be decrypted only by the Windows account
+that stored it, on that computer. It is not recoverable from a backup restored
+elsewhere, under another account, or after an administrator resets the
+account's password. Recovery is always the same: run `Configure-Claude.ps1`
+again. A blob that cannot be opened is an error (`CLAUDE_CREDENTIAL_UNREADABLE`),
+never a different key. Another account's blob could not be produced in CI; a
+blob DPAPI refuses stands in for it.
+
 ## v0.13 provider boundary
 
 **Same authority for every provider.** Claude and Codex share one dispatcher

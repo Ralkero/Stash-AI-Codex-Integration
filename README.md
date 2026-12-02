@@ -8,7 +8,7 @@ chat-first interface for read-only library exploration, rich scene results,
 guided review, and narrowly bounded metadata proposals that require explicit
 approval in Stash before any write.
 
-Current tracked release: **0.13.0**.
+Current tracked release: **0.13.1**.
 
 [Exact-Manifest Character Tag Cleanup](docs/EXACT-CHARACTER-CLEANUP.md) adds a
 separate UI-only, single-approval removal workflow with immutable scope,
@@ -105,13 +105,28 @@ How the two providers differ:
 | Conversation history     | Saved by the companion in `claude-history\`          | Owned by the Codex runtime   |
 | Needs the other provider | No                                                   | No                           |
 
+If a Claude request is interrupted or fails part-way, Stash AI never repeats a
+tool call on its own. The conversation shows the request as interrupted or
+failed, and Claude is told which calls completed, which were not attempted and
+which have an uncertain outcome. An uncertain operation may or may not have
+taken effect: check its real status (the proposal, audit or cleanup card, or
+ask Claude to read it) before doing anything again. See
+[ARCHITECTURE.md](ARCHITECTURE.md) for the exact states.
+
+Conversations are never shortened or summarized automatically. If one reaches
+the model's context limit or its saved-history limit, you get an explicit error
+and can start a new conversation.
+
+To test Claude against your own Anthropic account, follow
+[docs/CLAUDE-MANUAL-VALIDATION.md](docs/CLAUDE-MANUAL-VALIDATION.md).
+
 A conversation keeps the provider and model it was created with. If its
 provider fails, the error is shown for that conversation; Stash AI never
 switches a conversation, or a new chat, to the other provider on its own.
 
 ## Updating an existing installation
 
-The installer refuses to overwrite. To update to 0.13.0:
+The installer refuses to overwrite. To update to 0.13.1:
 
 1. Run `%LOCALAPPDATA%\StashAICommandCenter\app\windows\Stop.ps1`.
 2. Back up, then move aside, `%LOCALAPPDATA%\StashAICommandCenter\app` and

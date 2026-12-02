@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.13.1 — 2026-12-02
+
+Reliability and recovery pass on the Claude provider. No architecture, tool
+contract, permission or approval change.
+
+- Fix the Windows CI failure: Anthropic request deadlines used an unreferenced
+  timer, so a process with nothing else pending exited while a timeout was still
+  awaited. Deadlines are now referenced, cleared on every outcome and counted;
+  abort listeners are always removed.
+- Tool execution outcome is now recorded separately from result delivery. A
+  Stash operation whose dispatcher returned is never relabelled `failed`
+  because its result was too large, not serializable or could not be saved; it
+  is `completed_result_unavailable`, and the model is told it did not fail.
+- A rejected dispatch is `failed` only for a pure read tool or a known refusal
+  raised before any effect. Every other rejection is `uncertain`.
+- Dispatch intent is written before Stash is called; if that write fails, Stash
+  is not called. Outcome and result are saved together in one write, and the
+  combined `tool_result` message with its delivery marks in another.
+- Interrupted turns stay interrupted. The recovery note now lists every
+  requested call with its exact state, states that a missing result proves
+  nothing, and states that the note authorizes nothing.
+- Provider error bodies are read under a byte limit and cancelled when
+  exceeded, instead of being buffered whole and measured afterwards.
+- Model lifecycle is conservative: an unrecognized or missing lifecycle is
+  reported as `unknown`, is never a default and cannot be selected.
+- `Configure-Claude.ps1` gains `-StateRoot` and `-FromStandardInput` so the real
+  DPAPI round trip runs in Windows CI with a disposable key.
+- Provider-neutral toolbar icon (`assets/stash-ai.png`) replaces `codex.png`.
+- Three 0.13.0 test expectations changed to match the corrected behaviour
+  (missing lifecycle, internal-failure wording, recovery-note wording) and one
+  existing assertion follows the renamed toolbar asset.
+
 ## 0.13.0 — 2026-12-01
 
 - Add Anthropic Claude as a first-class provider through the Messages API

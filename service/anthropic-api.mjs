@@ -73,15 +73,32 @@ function sleep(ms, signal) {
   });
 }
 
-async function boundedJson(res) {
+// Reads at most `limit` bytes of a response body. The limit is enforced while
+// reading: an oversized body is cancelled, never buffered whole. Returns null
+// for an oversized, unreadable or non-JSON body.
+export async function boundedJson(res, limit = API_LIMITS.errorBytes) {
+  const reader = res.body?.getReader?.();
+  if (!reader) return null;
+  const chunks = [];
+  let total = 0;
   try {
-    const text = await res.text();
-    if (text.length > API_LIMITS.errorBytes) return null;
-    return JSON.parse(text);
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) return null;
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     return null;
+  } finally {
+    reader.cancel().catch(() => {});
   }
 }
+// Documented lifecycle stages. Anything else, or a missing value, is reported
+// as "unknown" and is never treated as usable by default.
+export const LIFECYCLES = Object.freeze(["active", "deprecated", "retired"]);
 
 export class AnthropicApi {
   constructor({
@@ -92,6 +109,8 @@ export class AnthropicApi {
     this.fetch = fetchImpl;
     this.origin = origin;
     this.limits = { ...API_LIMITS, ...limits };
+    // Open deadlines. Each is cleared when its exchange settles.
+    this.deadlines = 0;
   }
   headers(key) {
     return {
@@ -106,19 +125,33 @@ export class AnthropicApi {
     const control = new AbortController();
     let timedOut = false,
       timer;
-    const arm = (ms) => {
+    // A referenced timer on purpose: an awaited deadline must keep the event
+    // loop alive until it fires. An unreferenced one let Node exit with the
+    // request still pending when nothing else held the loop open.
+    const disarm = () => {
+      if (timer === undefined) return;
       clearTimeout(timer);
+      timer = undefined;
+      this.deadlines--;
+    };
+    const arm = (ms) => {
+      if (released) return;
+      disarm();
+      this.deadlines++;
       timer = setTimeout(() => {
+        timer = undefined;
+        this.deadlines--;
         timedOut = true;
         control.abort();
       }, ms);
-      timer.unref?.();
     };
+    let released = false;
     const cancel = () => control.abort();
     if (signal?.aborted) throw fail("CANCELLED");
     signal?.addEventListener("abort", cancel, { once: true });
     const release = () => {
-      clearTimeout(timer);
+      released = true;
+      disarm();
       signal?.removeEventListener("abort", cancel);
     };
     const translate = (error) => {
@@ -155,7 +188,13 @@ export class AnthropicApi {
       );
       let data;
       try {
-        if (!res.ok) throw fail(classify(res.status, await boundedJson(res)));
+        if (!res.ok)
+          throw fail(
+            classify(
+              res.status,
+              await boundedJson(res, this.limits.errorBytes),
+            ),
+          );
         data = await res.json();
       } catch (error) {
         throw translate(error) || fail("CLAUDE_PROTOCOL_ERROR");
@@ -171,11 +210,9 @@ export class AnthropicApi {
           seen.has(m.id)
         )
           continue;
-        const lifecycle = ["active", "deprecated", "retired"].includes(
-          m.lifecycle,
-        )
+        const lifecycle = LIFECYCLES.includes(m.lifecycle)
           ? m.lifecycle
-          : "active";
+          : "unknown";
         if (lifecycle === "retired") continue;
         seen.add(m.id);
         models.push({
@@ -210,7 +247,9 @@ export class AnthropicApi {
       });
       if (!res.ok) {
         const status = res.status,
-          parsed = await boundedJson(res).finally(release),
+          parsed = await boundedJson(res, this.limits.errorBytes).finally(
+            release,
+          ),
           code = classify(status, parsed);
         if (
           RETRYABLE.has(status) &&

@@ -357,7 +357,7 @@ test("toolbar inserts one accessible local icon adjacent to untouched Settings a
   assert.equal(anchor.props["aria-label"], "Stash AI");
   assert.equal(
     anchor.props.children[0].props.src,
-    "/plugin/stash-ai-command-center/assets/codex.png",
+    "/plugin/stash-ai-command-center/assets/stash-ai.png",
   );
   assert.equal(patch({ children: pair })[0].children[0], pair);
   assert.ok(!/localStorage|MutationObserver|addEventListener/.test(source));
