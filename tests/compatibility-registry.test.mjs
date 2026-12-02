@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import {
   REGISTRY,
   COMPANION_VERSION,
@@ -503,4 +504,34 @@ test("both installers deploy the registry the service loads at start", async () 
   const linux = await fs.readFile(new URL("linux/install.sh", root), "utf8");
   assert.match(windows, /foreach \(\$name in @\([^)]*'compatibility'/);
   assert.match(linux, /for name in [^;]*\bcompatibility\b/);
+});
+
+// Repository files the registry identifies by hash must check out with the
+// same bytes on every OS. A file left to text=auto gets CRLF line endings on
+// Windows, so its hash no longer matches and compatibility:check fails there.
+test("every repository file the registry hashes has a fixed line ending", (t) => {
+  const files = Object.values(REGISTRY.components).flatMap((c) =>
+    c.implementations.flatMap((m) => [m.fixture, m.patch].filter(Boolean)),
+  );
+  assert.ok(files.length > 0, "the registry hashes repository files");
+  let out;
+  try {
+    out = execFileSync("git", ["check-attr", "text", "eol", "--", ...files], {
+      cwd: new URL(".", root),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return t.skip("not a git checkout");
+  }
+  const attrs = new Map();
+  for (const line of out.trim().split("\n")) {
+    const [file, name, value] = line.split(": ");
+    attrs.set(`${file} ${name}`, value);
+  }
+  for (const file of files)
+    assert.ok(
+      attrs.get(`${file} eol`) === "lf" || attrs.get(`${file} text`) === "unset",
+      `${file} needs a fixed line ending in .gitattributes (text eol=lf or -text)`,
+    );
 });
