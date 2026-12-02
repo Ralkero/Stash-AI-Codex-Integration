@@ -9,7 +9,7 @@
   const KEY = "stash.aiCommandCenter.pairing.v1",
     LAST = "stash.aiCommandCenter.lastThread.v1";
   let lastStatus = {
-    version: "0.12.0",
+    version: "0.13.0",
     runtimeState: "not_connected",
     authenticated: false,
     stashReachable: false,
@@ -68,12 +68,72 @@
     PROPOSAL_STALE:
       "Metadata changed since this preview. Ask for a new proposal.",
     CODEX_NOT_READY:
-      "Codex is unavailable or needs login. Check the companion status.",
+      "Codex is unavailable or needs login. Check the companion status, or choose Claude in Advanced View.",
+    CLAUDE_NOT_CONFIGURED:
+      "Claude has no API key yet. Run Configure-Claude.ps1 from the installed companion folder, then use Refresh models in Advanced View. The key is never entered in this page.",
+    CLAUDE_AUTH_FAILED:
+      "Anthropic rejected the stored API key. Run Configure-Claude.ps1 to replace it, then Refresh models.",
+    CLAUDE_CREDENTIAL_UNREADABLE:
+      "The stored Claude API key cannot be read by this Windows account. Run Configure-Claude.ps1 again.",
+    CLAUDE_PERMISSION_DENIED:
+      "This Anthropic API key is not permitted to use that model or operation.",
+    CLAUDE_BILLING:
+      "Anthropic reports a billing or credit restriction on this account. Check your Anthropic Console billing.",
+    CLAUDE_MODEL_UNAVAILABLE:
+      "That Claude model is unavailable or retired. Refresh models and start a new conversation with a current model.",
+    CLAUDE_RATE_LIMITED:
+      "Claude is rate limited right now. Wait a moment and send again.",
+    CLAUDE_OVERLOADED:
+      "Claude is temporarily overloaded. Wait a moment and send again.",
+    CLAUDE_API_ERROR: "Anthropic reported a service error. Try again shortly.",
+    CLAUDE_UNREACHABLE:
+      "The Anthropic API could not be reached. Check this computer's internet connection.",
+    CLAUDE_UNAVAILABLE:
+      "Claude is unavailable. Use Refresh models in Advanced View to check the connection.",
+    CLAUDE_TIMEOUT: "Claude did not respond in time. The request was stopped.",
+    CLAUDE_STREAM_INTERRUPTED:
+      "Claude's response was cut off before it finished. It was not treated as complete; send again if needed.",
+    CLAUDE_STREAM_ERROR:
+      "Claude reported an error while responding. The response is incomplete.",
+    CLAUDE_PROTOCOL_ERROR:
+      "Claude returned a response this version cannot read. Nothing was applied.",
+    CLAUDE_UNEXPECTED_RESPONSE:
+      "Claude returned an unexpected response. Nothing was applied.",
+    CLAUDE_REQUEST_REJECTED:
+      "Anthropic rejected the request. Start a new conversation if this continues.",
+    CLAUDE_REQUEST_TOO_LARGE:
+      "This conversation is too large to send. Start a new conversation.",
+    CLAUDE_CONTEXT_EXHAUSTED:
+      "This conversation has reached the model's context limit. Start a new conversation; nothing was dropped silently.",
+    CLAUDE_HISTORY_LIMIT:
+      "This conversation has reached its saved-history limit. Start a new conversation.",
+    CLAUDE_HISTORY_CORRUPT:
+      "This Claude conversation's saved history cannot be read. The file was preserved; start a new conversation.",
+    CLAUDE_HISTORY_MISSING:
+      "This Claude conversation's saved history is missing. Start a new conversation.",
+    CLAUDE_MAX_TOKENS:
+      "Claude reached its output limit before finishing. The answer is incomplete; ask for a narrower result.",
+    CLAUDE_REFUSED: "Claude declined this request.",
+    CLAUDE_TOOL_LIMIT:
+      "The request needed more tool steps than one message allows. Ask for a smaller step.",
+    CLAUDE_NO_MODELS: "Anthropic returned no usable models for this API key.",
+    STATE_WRITE_FAILED:
+      "The companion could not save this result. It was not treated as complete.",
     PROPOSAL_EXPIRED: "This proposal expired. Ask for a fresh preview.",
     PRESENTATION_DENIED:
       "This collection context is invalid or belongs to another conversation. Remove it or select scenes again. No model request was started.",
     PRESENTATIONS_UNAVAILABLE:
       "Saved collections are unavailable. Remove the collection context to send ordinary text; existing records were preserved.",
+  };
+  const providerNames = { claude: "Claude", codex: "Codex" };
+  const stateNames = {
+    ready: "Connected",
+    connecting: "Connecting",
+    not_configured: "API key not configured",
+    authentication_failed: "API key rejected",
+    authentication_required: "Sign-in required",
+    unavailable: "Unavailable",
+    offline: "Unavailable",
   };
   function Page() {
     const [token, setToken] = R.useState(() => safeStorage.get(KEY)),
@@ -88,6 +148,7 @@
       [text, setText] = R.useState(""),
       [collectionContext, setCollectionContext] = R.useState(null),
       [status, setStatus] = R.useState(lastStatus),
+      [providers, setProviders] = R.useState(null),
       [activity, setActivity] = R.useState("Connecting"),
       [busy, setBusy] = R.useState(false),
       [error, setError] = R.useState(""),
@@ -119,6 +180,13 @@
       if (!id) shownReviewRequest.current = null;
     }, [reviewRequests]);
     const advanced = view === "advanced";
+    // A conversation keeps the provider it was created with. The default only
+    // decides what the next new conversation uses.
+    const current = list.find((c) => c.id === thread);
+    const nextProvider = providers?.defaultProvider || "";
+    const shownProvider = current?.provider || (thread ? "" : nextProvider);
+    const assistantName = providerNames[shownProvider] || "Stash AI";
+    const claudeModels = providers?.providers?.claude?.models || [];
     const landing =
       !messages.length && !proposals.length && !busy && !historyLoading;
     const canSend =
@@ -272,6 +340,9 @@
           const rows = await request("/conversations");
           if (c.signal.aborted) return;
           setList(rows);
+          const p = await request("/providers").catch(() => null);
+          if (c.signal.aborted) return;
+          setProviders(p?.providers ? p : null);
           setActivity(s.runtimeState === "ready" ? "Ready" : s.runtimeState);
           if (
             activeThread.current &&
@@ -365,8 +436,12 @@
                   setReviewRequests(rows);
               }
               if (e.type === "error") {
+                // Provider-aware, and never a reason to change provider.
                 setError(
-                  "Codex disconnected. Restart the companion and retry.",
+                  errors[e.code] ||
+                    (e.provider === "claude"
+                      ? "Claude could not finish this request. Nothing was switched to another provider."
+                      : "Codex disconnected. Restart the companion and retry."),
                 );
                 setBusy(false);
               }
@@ -447,8 +522,26 @@
           setHistoryLoading(false);
       }
     }
+    async function configureProviders(input) {
+      const p = await request("/providers", input);
+      if (p?.providers) setProviders(p);
+      const s = await request("/status");
+      lastStatus = s;
+      setStatus(s);
+    }
     async function create() {
-      const r = await request("/new");
+      // Pin the provider and model shown in the panel to this conversation.
+      const r = await request(
+        "/new",
+        nextProvider
+          ? {
+              provider: nextProvider,
+              ...(nextProvider === "claude" && providers.claudeModel
+                ? { model: providers.claudeModel }
+                : {}),
+            }
+          : {},
+      );
       setList(await request("/conversations"));
       await select(r.id);
       setView("simple");
@@ -583,7 +676,7 @@
         h(
           "p",
           { className: "stash-ai-muted" },
-          "Your library assistant • Codex-connected • Changes require a separate approval",
+          `Your library assistant • ${providerNames[nextProvider] || "Provider"} for new conversations • Changes require a separate approval`,
         ),
       advanced &&
         h(
@@ -600,6 +693,107 @@
           button("Retry connection", () => retry((x) => x + 1)),
           h("span", { role: "status" }, token ? activity : "Pairing required"),
         ),
+      advanced &&
+        token &&
+        providers &&
+        h(
+          "section",
+          { className: "stash-ai-providers", "aria-label": "AI providers" },
+          h("h2", null, "AI provider"),
+          ["claude", "codex"].map((name) =>
+            h(
+              "p",
+              { key: name, "data-provider": name },
+              h("strong", null, providerNames[name] + ": "),
+              stateNames[providers.providers[name].state] ||
+                providers.providers[name].state,
+              providers.providers[name].error &&
+                providers.providers[name].state !== "ready"
+                ? " — " +
+                    (errors[providers.providers[name].error] ||
+                      providers.providers[name].error)
+                : "",
+              name === nextProvider ? " · default for new conversations" : "",
+            ),
+          ),
+          !providers.providers.claude.configured &&
+            h(
+              "p",
+              { className: "stash-ai-muted" },
+              errors.CLAUDE_NOT_CONFIGURED,
+            ),
+          h(
+            "div",
+            { className: "stash-ai-toolbar" },
+            h(
+              "label",
+              null,
+              "New conversations use ",
+              h(
+                "select",
+                {
+                  "aria-label": "Default provider",
+                  className: "form-control",
+                  value: providers.explicitDefault || "",
+                  disabled: busy,
+                  onChange: (e) => {
+                    const provider = e.target.value || null;
+                    run(() =>
+                      configureProviders({ action: "set-default", provider }),
+                    );
+                  },
+                },
+                h(
+                  "option",
+                  { value: "" },
+                  "Automatic (Claude when configured)",
+                ),
+                h("option", { value: "claude" }, "Claude"),
+                h("option", { value: "codex" }, "Codex"),
+              ),
+            ),
+            h(
+              "label",
+              null,
+              "Claude model ",
+              h(
+                "select",
+                {
+                  "aria-label": "Claude model",
+                  className: "form-control",
+                  value: providers.claudeModel || "",
+                  disabled: busy || !claudeModels.length,
+                  onChange: (e) => {
+                    const model = e.target.value;
+                    run(() =>
+                      configureProviders({ action: "set-default", model }),
+                    );
+                  },
+                },
+                claudeModels.length
+                  ? claudeModels.map((m) =>
+                      h(
+                        "option",
+                        { key: m.id, value: m.id },
+                        `${m.name} (${m.id})` +
+                          (m.lifecycle === "deprecated" ? " · deprecated" : ""),
+                      ),
+                    )
+                  : h("option", { value: "" }, "No models discovered"),
+              ),
+            ),
+            button(
+              "Refresh models",
+              () => configureProviders({ action: "refresh" }),
+              busy,
+            ),
+          ),
+          h(
+            "p",
+            { className: "stash-ai-muted" },
+            "Applies to new conversations only. An existing conversation keeps its provider and model, and a provider error is never answered by switching to the other one.",
+          ),
+        ),
       error &&
         h(
           "div",
@@ -615,7 +809,7 @@
             h(
               "p",
               null,
-              "Run Pair.ps1 from the installed companion folder. Enter its single-use code here. No ChatGPT password or Stash API key is needed in this page.",
+              "Run Pair.ps1 from the installed companion folder. Enter its single-use code here. No ChatGPT password, Anthropic API key or Stash API key is ever entered in this page.",
             ),
             h(
               "label",
@@ -656,7 +850,13 @@
                 },
                 h("option", { value: "" }, "Select a conversation"),
                 list.map((c) =>
-                  h("option", { key: c.id, value: c.id }, c.title),
+                  h(
+                    "option",
+                    { key: c.id, value: c.id },
+                    c.provider
+                      ? `${c.title} · ${providerNames[c.provider] || c.provider}`
+                      : c.title,
+                  ),
                 ),
               ),
               !advanced &&
@@ -678,6 +878,20 @@
                 null,
                 "Explicit context: ",
                 h("a", { href: base + "scenes/" + scene }, "Scene " + scene),
+              ),
+            (current?.provider || (!thread && nextProvider)) &&
+              h(
+                "p",
+                { className: "stash-ai-muted stash-ai-provider-line" },
+                thread
+                  ? `This conversation uses ${assistantName}` +
+                      (current.model ? ` · ${current.model}` : "") +
+                      "."
+                  : `New conversations use ${assistantName}` +
+                      (nextProvider === "claude" && providers.claudeModel
+                        ? ` · ${providers.claudeModel}`
+                        : "") +
+                      ". Change this in Advanced View.",
               ),
             thread &&
               toolSchema < 10 &&
@@ -1139,8 +1353,7 @@
                   ref: composer,
                   className: "form-control",
                   value: text,
-                  placeholder:
-                    "Ask Codex to search, organize, or update your Stash library…",
+                  placeholder: `Ask ${assistantName} to search, organize, or update your Stash library…`,
                   maxLength: 12000,
                   onChange: (e) => setText(e.target.value),
                   onKeyDown: (e) => {
@@ -1169,7 +1382,7 @@
                 "p",
                 { className: "stash-ai-muted" },
                 advanced
-                  ? "Enter sends · Shift+Enter adds a line. New instructions cancel ordinary pending previews. Frozen cleanup plans remain separate; use Pause/Stop to halt approved execution. Only requested metadata is sent to Codex. HTML and external content are never executed."
+                  ? "Enter sends · Shift+Enter adds a line. New instructions cancel ordinary pending previews. Frozen cleanup plans remain separate; use Pause/Stop to halt approved execution. Only requested metadata is sent to the conversation's AI provider. HTML and external content are never executed."
                   : proposals.some((p) => p.status === "pending")
                     ? "Sending a new message cancels pending previews. Switching views or drafting text does not."
                     : "Enter to send · Shift+Enter for a new line · Changes need your approval",
@@ -1206,7 +1419,7 @@
     },
   ]);
   window.StashAICommandCenter = {
-    version: "0.12.0",
+    version: "0.13.0",
     apiVersion: 1,
     route,
     status: () => ({
@@ -1230,7 +1443,7 @@
         id: "ai-command-center",
         apiVersion: 1,
         pluginId: "stash-ai-command-center",
-        version: "0.12.0",
+        version: "0.13.0",
         schemaVersion: 10,
         api: window.StashAICommandCenter,
       });

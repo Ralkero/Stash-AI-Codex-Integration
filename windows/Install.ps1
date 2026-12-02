@@ -21,3 +21,4 @@ if ($EnableStartup) { & (Join-Path $destinationRoot 'windows\Startup.ps1') }
 $result = Invoke-RestMethod 'http://localhost:9999/graphql' -Method Post -ContentType 'application/json' -Body '{"query":"mutation{reloadPlugins}"}'
 if ($result.errors) { throw 'Plugin files installed, but Stash reload needs manual attention.' }
 Write-Output 'Installed Stash AI. Reload Stash, then open /plugins/stash-ai.'
+Write-Output 'To use Claude, run windows\Configure-Claude.ps1 from the installed companion folder. Codex remains available without it.'

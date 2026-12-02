@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.13.0 — 2026-12-01
+
+- Add Anthropic Claude as a first-class provider through the Messages API
+  (`anthropic-version: 2026-10-21`), using built-in `fetch` and SSE. No SDK, no
+  Claude Code CLI, no OpenAI-compatible shim, no new dependency.
+- Claude is the default for new conversations once an API key is configured.
+  Codex remains selectable. Each conversation records its provider and model
+  and never changes them; a provider failure is never answered by the other.
+- Providers start independently. A missing, unpinned or signed-out Codex no
+  longer prevents a configured Claude backend from serving.
+- Records without a `provider` field are Codex conversations. Their IDs,
+  storage origins, catalogs and runtime-owned histories are not rewritten, and
+  the Codex storage router is shown Codex records only.
+- Claude uses the existing tool catalog (converted to `input_schema`), the
+  existing dispatcher and every existing limit and approval path. No Anthropic
+  server tool is declared. Tool calls run serially, at most 48 per message over
+  at most 24 model requests.
+- Companion-owned Claude transcripts in `claude-history\`, one atomic file per
+  conversation, with a write-ahead record before each tool dispatch. A call
+  interrupted mid-dispatch is recorded as uncertain and never replayed.
+- Only completed turns are sent back to the model. A failed or interrupted
+  turn stays visible in history and is summarised to the model in the next
+  message; nothing is truncated silently.
+- Model discovery from `GET /v1/models` with pagination and lifecycle; no
+  hard-coded model list.
+- New authenticated `/providers` operation (status, refresh, set default) and
+  an Advanced View provider panel. It returns no credential or fragment.
+- `windows/Configure-Claude.ps1` stores the key with Windows DPAPI.
+- Provider-specific, sanitized error codes for key, billing, model, rate
+  limit, overload, network, timeout, stream, context and output-limit failures.
+- Tool contract 10, proposal, cleanup, presentation and review schemas are
+  unchanged. The Codex runtime pin is unchanged.
+
 ## 0.12.0 — 2026-10-22
 
 - Frontend inspection hotfix: complete-plan reviews now scroll into view and

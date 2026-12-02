@@ -39,6 +39,22 @@ async function verifyRuntime(exe) {
   }
   return resolved;
 }
+// The only tool failure details any model may see. Shared by every provider.
+export const SAFE_TOOL_ERRORS = Object.freeze([
+  "INVALID_INPUT",
+  "DUPLICATE_ID",
+  "ENTITY_NOT_FOUND",
+  "PROTECTED_TAG",
+  "ONE_OPERATION_PER_RELATIONSHIP",
+  "EXPECTED_FRANCHISE_REQUIRED",
+  "TARGET_OUTSIDE_SELECTION_PAGE",
+  "ONE_PROPOSAL_PER_TURN",
+  "SCENE_NOT_FOUND",
+]);
+export const toolErrorText = (error) =>
+  SAFE_TOOL_ERRORS.includes(error?.message)
+    ? error.message
+    : "Tool operation failed or denied.";
 export const DISABLED_FEATURES = [
   "shell_tool",
   "apps",
@@ -141,7 +157,7 @@ export class Runtime extends EventEmitter {
       }
     });
     const init = await this.call("initialize", {
-      clientInfo: { name: "stash_ai_command_center", version: "0.12.0" },
+      clientInfo: { name: "stash_ai_command_center", version: "0.13.0" },
       capabilities: { experimentalApi: true },
     });
     this.send({ method: "initialized" });
@@ -237,19 +253,7 @@ export class Runtime extends EventEmitter {
             contentItems: [
               {
                 type: "inputText",
-                text: [
-                  "INVALID_INPUT",
-                  "DUPLICATE_ID",
-                  "ENTITY_NOT_FOUND",
-                  "PROTECTED_TAG",
-                  "ONE_OPERATION_PER_RELATIONSHIP",
-                  "EXPECTED_FRANCHISE_REQUIRED",
-                  "TARGET_OUTSIDE_SELECTION_PAGE",
-                  "ONE_PROPOSAL_PER_TURN",
-                  "SCENE_NOT_FOUND",
-                ].includes(error.message)
-                  ? error.message
-                  : "Tool operation failed or denied.",
+                text: toolErrorText(error),
               },
             ],
             success: false,
@@ -379,4 +383,10 @@ export class Runtime extends EventEmitter {
     const child = this.child;
     setTimeout(() => child?.kill(), 1500).unref();
   }
+}
+// The shared assistant instructions for a saved tool contract, for providers
+// that are not the Codex App Server. One source of truth; no second copy.
+export function developerInstructions(toolSchema, tools) {
+  return Runtime.prototype.options.call({ tools }, toolSchema)
+    .developerInstructions;
 }

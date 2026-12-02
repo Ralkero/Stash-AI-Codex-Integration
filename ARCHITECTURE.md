@@ -1,5 +1,108 @@
 # Ownership and extension contracts
 
+## v0.13 provider layer
+
+One companion, one Stash integration and safety layer, two interchangeable AI
+providers.
+
+```text
+Stash AI UI ── authenticated loopback transport ── service/main.mjs
+                                                        │
+                                              service/providers.mjs
+                                             (routes by saved provider)
+                                   ┌────────────────────┴───────────────────┐
+                        runtime-router.mjs                        claude-runtime.mjs
+                        runtime.mjs (Codex App Server)            anthropic-api.mjs (Messages API)
+                        Codex-owned history                       claude-history.mjs (companion-owned)
+                                   └────────────────────┬───────────────────┘
+                                   one `dispatch` closure in main.mjs
+                          tools.mjs · proposals · presentations · review · cleanup
+```
+
+**Provider contract.** A provider offers `start`, `create`, `resume`, `read`,
+`turn`, `interrupt`, `close`, a `threads` set, and emits `notification` events
+`turn/started`, `item/agentMessage/delta`, `item/completed` and
+`turn/completed`. It receives one `dispatch({threadId, turnId, callId, tool,
+arguments})` callback. This is the contract `main.mjs` already consumed from
+Codex; it is now the provider-neutral turn contract. `ClaudeRuntime` implements
+it natively. It does not imitate Codex JSON-RPC, homes or rollouts, and
+`runtime.mjs` / `runtime-router.mjs` are unchanged apart from two exports
+(`SAFE_TOOL_ERRORS`/`toolErrorText` and `developerInstructions`) so both
+providers share one error allowlist and one instruction text.
+
+**Routing.** `conversations.json` gains optional `provider` and `model` fields.
+`providerOf(record)` returns `claude` only for `provider: "claude"`; every other
+record, including all records written before 0.13.0, is Codex. `Providers`
+forwards an operation to the owning runtime and accepts an event only from the
+runtime that owns its thread. `RuntimeRouter` is constructed with a live view
+of Codex records only, so its storage-origin validation never sees a Claude
+record and Claude IDs can never resolve to a Codex home.
+
+**Selection.** `providers.json` holds `defaultProvider` (`null`, `claude` or
+`codex`) and `claudeModel`. With `null`, the default is Claude whenever a
+credential is stored, otherwise Codex. `/new` accepts an optional `provider` and
+`model`; the result is written to the conversation record and never changed.
+There is no fallback path anywhere: an unavailable chosen provider is an error
+(`CLAUDE_*`, `CODEX_NOT_READY`).
+
+**Startup.** Codex and Claude start independently and each has its own state.
+`status.runtimeState` is `ready` when either is ready. A Codex `unavailable`
+event ends Codex turns only.
+
+**Claude turn.** `turn()` durably appends the user message, returns the turn
+ID, then runs the loop:
+
+1. `POST /v1/messages` with the saved model, the shared instructions as
+   `system`, the conversation's saved tool catalog and the replayed messages,
+   streamed.
+2. The SSE reader (`readStream`) handles events split across or sharing chunks,
+   `ping`, unknown event types and `error` events. Text deltas become the
+   existing UI `delta` event. Tool input JSON is accumulated and parsed only at
+   `content_block_stop`. A stream without `message_stop` is a failure.
+3. The complete assistant content, reasoning blocks and signatures included,
+   is stored unchanged and returned unchanged on the next request. Reasoning is
+   never shown or exposed through any endpoint.
+4. On `stop_reason: "tool_use"`, each call is checked against the saved catalog
+   and for a JSON-object input, recorded `dispatching`, then sent to the shared
+   dispatcher, serially. All results return in one user message with their
+   original `tool_use_id`; failures carry `is_error: true` and only an
+   allowlisted code or a generic sentence.
+5. The loop ends on `end_turn`. `max_tokens`, `refusal`, context exhaustion,
+   unexpected stops, the 24-request bound and any provider error end the turn
+   as `failed`; cancellation ends it as `interrupted`. `turn/completed` is
+   emitted exactly once and the active-turn slot is always released.
+
+A retry happens only for HTTP 429/5xx/529 received before any stream content,
+at most three attempts, honouring `retry-after`. A started stream is never
+re-requested and a tool is never re-dispatched.
+
+**Presentation correlation.** Claude tool-use IDs are the `callId`, the turn
+UUID is the `turnId`, and each assistant message has an item ID. The last
+text-bearing message of a completed turn is the `final` item, which is what
+scene collections attach to, exactly as for Codex.
+
+**Claude persistence.** `claude-history/<id>.json` (schema 1) holds the model,
+the saved tool catalog and every turn: displayed user text, API messages,
+displayed items, tool states and status. Limits: 8 MiB and 1000 turns per
+conversation; exceeding them is `CLAUDE_HISTORY_LIMIT`, never truncation.
+
+Turn status is `running`, `completed`, `interrupted` or `failed`. Tool state is
+`not_dispatched`, `dispatching`, `completed`, `failed` or `uncertain`. On load,
+a turn still `running` becomes `interrupted` (`COMPANION_STOPPED`) and a tool
+still `dispatching` becomes `uncertain`.
+
+**Context policy.** Only `completed` turns are replayed to the model. A failed
+or interrupted turn is retained and shown, and the next user message is
+prefixed with a system-authored note naming the tools that turn had run and
+their states. This keeps the replayed prefix append-only and makes re-execution
+of an uncertain call impossible. Provider context exhaustion is reported
+(`CLAUDE_CONTEXT_EXHAUSTED`); history is never shortened to fit.
+
+**Model discovery.** `GET /v1/models?limit=100`, following `after_id` while
+`has_more`. Each model's `lifecycle` (`active`/`deprecated`) is kept; `retired`
+models are dropped. The default is the newest active model of the `opus`, then
+`sonnet`, then `haiku` line, from the returned `line` and `created_at` fields.
+
 ## v0.11 separate audit and removal state machines
 
 `tag-cleanup-policy.mjs` owns fixed policy/caps/classification/digests;
@@ -372,6 +475,10 @@ The sections below retain the earlier architecture/history; v0.3 supersedes thei
 references to the newest tool contract being version 2.
 
 ## Modules
+
+Provider layer (0.13.0): `providers.mjs` (routing), `claude-runtime.mjs` (turn
+loop), `anthropic-api.mjs` (HTTP, SSE, error mapping), `claude-history.mjs`
+(transcripts and replay policy), `claude-credential.mjs` (key loading).
 
 | Component | Responsibility |
 |---|---|

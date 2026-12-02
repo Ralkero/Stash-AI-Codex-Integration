@@ -8,6 +8,10 @@ import { Stash } from "./stash.mjs";
 import { Auth } from "./auth.mjs";
 import { TESTED_RUNTIME } from "./runtime.mjs";
 import { RuntimeRouter } from "./runtime-router.mjs";
+import { ClaudeRuntime } from "./claude-runtime.mjs";
+import { ClaudeCredential } from "./claude-credential.mjs";
+import { historyMessages } from "./claude-history.mjs";
+import { Providers, providerOf, conversationView } from "./providers.mjs";
 import { Proposals } from "./proposals.mjs";
 import { TOOLS, dispatchTool, toolsFor, TOOL_SCHEMA } from "./tools.mjs";
 import { PluginAdapters } from "./plugin-adapters.mjs";
@@ -34,13 +38,18 @@ import { searchCapabilities } from "./search-capabilities.mjs";
 import { object, string, check } from "./validation.mjs";
 import { attachWebSocket } from "./websocket.mjs";
 import { acquireInstance } from "./instance.mjs";
-export const VERSION = "0.12.0";
+export const VERSION = "0.13.0";
 export async function createService({
   stateDir = path.join(
     process.env.LOCALAPPDATA || os.homedir(),
     "StashAICommandCenter",
   ),
   runtimeFactory = (options) => new RuntimeRouter(options),
+  claudeFactory = (options) =>
+    new ClaudeRuntime({
+      ...options,
+      credential: new ClaudeCredential(options.store),
+    }),
   globalAdapterFactory = (options) => new GlobalTagAdapter(options),
   exactAdapterFactory = (stash) => new ExactCharacterAdapter(stash),
 } = {}) {
@@ -124,7 +133,8 @@ export async function createService({
   await reviewDecisions.init();
   const cardReads = new Map();
   let conversations = await store.read("conversations.json", []),
-    runtimeState = "connecting",
+    codexState = "connecting",
+    codexError = null,
     stashReachable = false,
     lastError = null;
   const active = new Map(),
@@ -146,157 +156,183 @@ export async function createService({
     for (const res of subscribers.get(owner) || [])
       res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
-  const runtime = runtimeFactory({
+  // One dispatcher for every provider. A provider never reaches Stash, the
+  // proposal store or an approval path except through this function.
+  const dispatch = async (p) => {
+    const c = conversations.find((c) => c.id === p.threadId);
+    check(c && active.has(c.id) && !active.get(c.id).cancelled, "TOOL_DENIED");
+    const currentTurn = active.get(c.id);
+    if (providerOf(c) === "claude")
+      check(
+        typeof p.tool === "string" && c.toolNames?.includes(p.tool),
+        "TOOL_DENIED",
+      );
+    if (
+      [
+        "start_scene_tag_audit",
+        "read_scene_tag_audit",
+        "resume_scene_tag_audit",
+        "prepare_scene_tag_cleanup",
+        "read_scene_tag_cleanup",
+      ].includes(p.tool)
+    ) {
+      check(c.toolSchema >= 10 && c.toolNames?.includes(p.tool), "TOOL_DENIED");
+      currentTurn.cleanupCalls = (currentTurn.cleanupCalls || 0) + 1;
+      check(currentTurn.cleanupCalls <= 12, "TOOL_DENIED");
+      if (
+        ["start_scene_tag_audit", "prepare_scene_tag_cleanup"].includes(p.tool)
+      ) {
+        currentTurn.cleanupStarts ||= new Set();
+        check(
+          !currentTurn.cleanupStarts.has(p.tool),
+          "ONE_CLEANUP_JOB_PER_TURN",
+        );
+        currentTurn.cleanupStarts.add(p.tool);
+      }
+    }
+    if (p.tool === "request_review_decision") {
+      check(c.toolSchema >= 9 && c.toolNames?.includes(p.tool), "TOOL_DENIED");
+      check(!currentTurn.reviewRequested, "ONE_REVIEW_REQUEST_PER_TURN");
+      currentTurn.reviewRequested = true;
+    }
+    if (p.tool === "review_scenes")
+      check(c.toolSchema >= 8 && c.toolNames?.includes(p.tool), "TOOL_DENIED");
+    if (p.tool === "present_scene_results") {
+      check(c.toolSchema >= 7 && c.toolNames?.includes(p.tool), "TOOL_DENIED");
+      return presentations.select(currentTurn, p);
+    }
+    if (["resolve_descriptors", "preview_descriptor_update"].includes(p.tool))
+      check(c.toolSchema >= 4 && c.toolNames?.includes(p.tool), "TOOL_DENIED");
+    if (p.tool === "get_scene_characters")
+      check(c.toolSchema >= 6 && c.toolNames?.includes(p.tool), "TOOL_DENIED");
+    if (
+      ["get_library_health_snapshot", "find_library_attention_items"].includes(
+        p.tool,
+      )
+    )
+      check(c.toolSchema >= 5 && c.toolNames?.includes(p.tool), "TOOL_DENIED");
+    if (
+      [
+        "review_scenes",
+        "request_review_decision",
+        "get_plugin_capabilities",
+        "get_scene_characters",
+        "read_descriptor_review",
+        "read_variant_family",
+        "read_scene_preferences",
+        "resolve_descriptors",
+        "get_library_health_snapshot",
+        "find_library_attention_items",
+      ].includes(p.tool)
+    ) {
+      check(c.toolSchema >= 3 && c.toolNames?.includes(p.tool), "TOOL_DENIED");
+      const turn = active.get(c.id);
+      turn.pluginReads =
+        (turn.pluginReads || 0) +
+        (["review_scenes", "request_review_decision"].includes(p.tool) ? 2 : 1);
+      check(turn.pluginReads <= 12, "TOOL_DENIED");
+    }
+    emit(c.owner, {
+      type: "activity",
+      threadId: c.id,
+      value: ["propose_scene_changes", "preview_descriptor_update"].includes(
+        p.tool,
+      )
+        ? "Preparing changes"
+        : "Searching Stash",
+    });
+    if (
+      ["propose_scene_changes", "preview_descriptor_update"].includes(p.tool)
+    ) {
+      check(!active.get(c.id).proposalPrepared, "ONE_PROPOSAL_PER_TURN");
+      // Reserve before asynchronous work; concurrent calls cannot multiply the batch.
+      active.get(c.id).proposalPrepared = true;
+    }
+    const result = await dispatchTool({
+      stash,
+      adapters,
+      descriptors,
+      insights: c.toolSchema >= 6 ? characterInsights : insights,
+      toolSchema: c.toolSchema || 1,
+      toolNames: c.toolNames,
+      proposals,
+      reviewDecisions,
+      tagCleanup,
+      owner: c.owner,
+      thread: c.id,
+      name: p.tool,
+      args: p.arguments,
+    });
+    if (p.tool === "request_review_decision") {
+      if (active.get(c.id) !== currentTurn || currentTurn.cancelled) {
+        reviewDecisions.cancel(c.owner, c.id);
+        throw Error("TOOL_DENIED");
+      }
+      emit(c.owner, { type: "review-decisions", threadId: c.id });
+    }
+    emit(c.owner, { type: "proposals", threadId: c.id });
+    return c.toolSchema >= 7 && active.get(c.id) === currentTurn
+      ? presentations.record(currentTurn, p, result)
+      : result;
+  };
+  // Codex sees only Codex conversations; its storage origins are unchanged.
+  const codex = runtimeFactory({
     store,
-    conversations,
+    conversations: conversationView(conversations, "codex"),
     exe: config.codexExe,
     cwd: path.join(store.dir, "empty-workspace"),
     tools: TOOLS,
-    dispatch: async (p) => {
-      const c = conversations.find((c) => c.id === p.threadId);
-      check(
-        c && active.has(c.id) && !active.get(c.id).cancelled,
-        "TOOL_DENIED",
-      );
-      const currentTurn = active.get(c.id);
-      if (
-        [
-          "start_scene_tag_audit",
-          "read_scene_tag_audit",
-          "resume_scene_tag_audit",
-          "prepare_scene_tag_cleanup",
-          "read_scene_tag_cleanup",
-        ].includes(p.tool)
-      ) {
-        check(
-          c.toolSchema >= 10 && c.toolNames?.includes(p.tool),
-          "TOOL_DENIED",
-        );
-        currentTurn.cleanupCalls = (currentTurn.cleanupCalls || 0) + 1;
-        check(currentTurn.cleanupCalls <= 12, "TOOL_DENIED");
-        if (
-          ["start_scene_tag_audit", "prepare_scene_tag_cleanup"].includes(
-            p.tool,
-          )
-        ) {
-          currentTurn.cleanupStarts ||= new Set();
-          check(
-            !currentTurn.cleanupStarts.has(p.tool),
-            "ONE_CLEANUP_JOB_PER_TURN",
-          );
-          currentTurn.cleanupStarts.add(p.tool);
-        }
-      }
-      if (p.tool === "request_review_decision") {
-        check(
-          c.toolSchema >= 9 && c.toolNames?.includes(p.tool),
-          "TOOL_DENIED",
-        );
-        check(!currentTurn.reviewRequested, "ONE_REVIEW_REQUEST_PER_TURN");
-        currentTurn.reviewRequested = true;
-      }
-      if (p.tool === "review_scenes")
-        check(
-          c.toolSchema >= 8 && c.toolNames?.includes(p.tool),
-          "TOOL_DENIED",
-        );
-      if (p.tool === "present_scene_results") {
-        check(
-          c.toolSchema >= 7 && c.toolNames?.includes(p.tool),
-          "TOOL_DENIED",
-        );
-        return presentations.select(currentTurn, p);
-      }
-      if (["resolve_descriptors", "preview_descriptor_update"].includes(p.tool))
-        check(
-          c.toolSchema >= 4 && c.toolNames?.includes(p.tool),
-          "TOOL_DENIED",
-        );
-      if (p.tool === "get_scene_characters")
-        check(
-          c.toolSchema >= 6 && c.toolNames?.includes(p.tool),
-          "TOOL_DENIED",
-        );
-      if (
-        [
-          "get_library_health_snapshot",
-          "find_library_attention_items",
-        ].includes(p.tool)
-      )
-        check(
-          c.toolSchema >= 5 && c.toolNames?.includes(p.tool),
-          "TOOL_DENIED",
-        );
-      if (
-        [
-          "review_scenes",
-          "request_review_decision",
-          "get_plugin_capabilities",
-          "get_scene_characters",
-          "read_descriptor_review",
-          "read_variant_family",
-          "read_scene_preferences",
-          "resolve_descriptors",
-          "get_library_health_snapshot",
-          "find_library_attention_items",
-        ].includes(p.tool)
-      ) {
-        check(
-          c.toolSchema >= 3 && c.toolNames?.includes(p.tool),
-          "TOOL_DENIED",
-        );
-        const turn = active.get(c.id);
-        turn.pluginReads =
-          (turn.pluginReads || 0) +
-          (["review_scenes", "request_review_decision"].includes(p.tool)
-            ? 2
-            : 1);
-        check(turn.pluginReads <= 12, "TOOL_DENIED");
-      }
-      emit(c.owner, {
-        type: "activity",
-        threadId: c.id,
-        value: ["propose_scene_changes", "preview_descriptor_update"].includes(
-          p.tool,
-        )
-          ? "Preparing changes"
-          : "Searching Stash",
-      });
-      if (
-        ["propose_scene_changes", "preview_descriptor_update"].includes(p.tool)
-      ) {
-        check(!active.get(c.id).proposalPrepared, "ONE_PROPOSAL_PER_TURN");
-        // Reserve before asynchronous work; concurrent calls cannot multiply the batch.
-        active.get(c.id).proposalPrepared = true;
-      }
-      const result = await dispatchTool({
-        stash,
-        adapters,
-        descriptors,
-        insights: c.toolSchema >= 6 ? characterInsights : insights,
-        toolSchema: c.toolSchema || 1,
-        toolNames: c.toolNames,
-        proposals,
-        reviewDecisions,
-        tagCleanup,
-        owner: c.owner,
-        thread: c.id,
-        name: p.tool,
-        args: p.arguments,
-      });
-      if (p.tool === "request_review_decision") {
-        if (active.get(c.id) !== currentTurn || currentTurn.cancelled) {
-          reviewDecisions.cancel(c.owner, c.id);
-          throw Error("TOOL_DENIED");
-        }
-        emit(c.owner, { type: "review-decisions", threadId: c.id });
-      }
-      emit(c.owner, { type: "proposals", threadId: c.id });
-      return c.toolSchema >= 7 && active.get(c.id) === currentTurn
-        ? presentations.record(currentTurn, p, result)
-        : result;
-    },
+    dispatch,
   });
+  const claude = claudeFactory({ store, dispatch });
+  const runtime = new Providers({ conversations, codex, claude });
+  const preferences = await store.read("providers.json", {
+    schema: 1,
+    defaultProvider: null,
+    claudeModel: null,
+  });
+  object(preferences, ["schema", "defaultProvider", "claudeModel"]);
+  check(
+    preferences.schema === 1 &&
+      [null, "claude", "codex"].includes(preferences.defaultProvider) &&
+      (preferences.claudeModel === null ||
+        typeof preferences.claudeModel === "string"),
+    "INVALID_CONFIG",
+  );
+  // Claude is the default once a credential is configured. An explicit choice
+  // always wins, and neither rule ever falls back to the other provider.
+  const defaultProvider = () =>
+    preferences.defaultProvider ||
+    (claude.state !== "not_configured" && claude.state !== "connecting"
+      ? "claude"
+      : "codex");
+  const claudeModel = () =>
+    claude.models.some((m) => m.id === preferences.claudeModel)
+      ? preferences.claudeModel
+      : claude.snapshot().defaultModel;
+  const anyReady = () => codexState === "ready" || claude.state === "ready";
+  const runtimeState = () =>
+    anyReady()
+      ? "ready"
+      : codexState === "connecting" || claude.state === "connecting"
+        ? "connecting"
+        : claude.state === "authentication_failed"
+          ? "authentication_required"
+          : claude.state === "unavailable"
+            ? "offline"
+            : codexState;
+  const evaluateWrites = async () => {
+    try {
+      const status = await stash.status();
+      stashReachable = status.reachable;
+      proposals.writesEnabled =
+        anyReady() &&
+        config.writesEnabled === true &&
+        (await stash.compatible());
+    } catch {
+      lastError = "STASH_UNAVAILABLE";
+    }
+  };
   let globalTagCleanup, exactCharacterCleanup;
   const tagCleanup = new TagCleanup({
     store,
@@ -336,16 +372,19 @@ export async function createService({
       !proposals.rows.some((p) => ["applying", "uncertain"].includes(p.status)),
   });
   await exactCharacterCleanup.init();
-  runtime.on("unavailable", (code) => {
-    runtimeState = "offline";
-    lastError = code;
-    proposals.writesEnabled = false;
+  runtime.on("unavailable", (provider, code) => {
+    if (provider !== "codex") return;
+    codexState = "offline";
+    codexError = code;
+    if (!anyReady()) proposals.writesEnabled = false;
+    // Only Codex turns end here. A Claude turn is unaffected.
     for (const [threadId] of active) {
       const c = conversations.find((c) => c.id === threadId);
+      if (c && providerOf(c) !== "codex") continue;
       if (c) reviewDecisions.cancel(c.owner, c.id);
-      if (c) emit(c.owner, { type: "error", threadId, code });
+      if (c) emit(c.owner, { type: "error", threadId, code, provider });
+      active.delete(threadId);
     }
-    active.clear();
   });
   runtime.on("notification", (m) => {
     const p = m.params || {},
@@ -404,29 +443,27 @@ export async function createService({
             threadId: c.id,
             status: p.turn.status,
           });
+          // After "completed": the UI clears its banner on every event.
+          if (p.turn.status === "failed" && /^[A-Z_]+$/.test(p.turn.error))
+            emit(c.owner, {
+              type: "error",
+              threadId: c.id,
+              code: p.turn.error,
+              provider: providerOf(c),
+            });
         });
     }
   });
-  const ready = runtime
-    .start()
-    .then(async () => {
-      runtimeState = runtime.authenticated
-        ? "ready"
-        : "authentication_required";
-      try {
-        const status = await stash.status();
-        stashReachable = status.reachable;
-        proposals.writesEnabled =
-          runtimeState === "ready" &&
-          config.writesEnabled === true &&
-          (await stash.compatible());
-      } catch {
-        lastError = "STASH_UNAVAILABLE";
-      }
+  // Each provider starts on its own. Codex being absent, unpinned or signed
+  // out never prevents a configured Claude backend from serving.
+  const codexReady = Promise.resolve()
+    .then(() => codex.start())
+    .then(() => {
+      codexState = codex.authenticated ? "ready" : "authentication_required";
     })
     .catch((error) => {
-      runtimeState = "offline";
-      lastError = [
+      codexState = "offline";
+      codexError = [
         "STORAGE_SETUP_REQUIRED",
         "INVALID_STORAGE_ORIGIN",
         "INVALID_CODEX_HOME",
@@ -437,12 +474,32 @@ export async function createService({
         ? error.message
         : "CODEX_UNAVAILABLE";
     });
+  const claudeReady = Promise.resolve()
+    .then(() => claude.start())
+    .catch(() => {});
+  const ready = Promise.all([codexReady, claudeReady]).then(evaluateWrites);
+  const providerStatus = () => ({
+    defaultProvider: defaultProvider(),
+    explicitDefault: preferences.defaultProvider,
+    claudeModel: claudeModel(),
+    providers: {
+      claude: claude.snapshot(),
+      codex: {
+        state: codexState,
+        configured: codexState !== "offline",
+        error: codexError,
+      },
+    },
+  });
   function status() {
+    const state = runtimeState();
     return {
       version: VERSION,
       runtimeVersion: TESTED_RUNTIME,
-      runtimeState,
-      authenticated: Boolean(runtime.authenticated),
+      runtimeState: state,
+      authenticated: anyReady(),
+      defaultProvider: defaultProvider(),
+      providers: { claude: claude.state, codex: codexState },
       stashReachable,
       toolSchema: TOOL_SCHEMA,
       pluginAdapters: adapters.snapshot(),
@@ -465,7 +522,13 @@ export async function createService({
         "groups:add/remove/replace",
       ],
       writesEnabled: proposals.writesEnabled,
-      lastError,
+      lastError:
+        lastError ??
+        (state === "ready"
+          ? null
+          : claude.state === "not_configured"
+            ? codexError
+            : (claude.error ?? codexError)),
     };
   }
   async function body(req) {
@@ -781,22 +844,90 @@ export async function createService({
             object(input, []);
             result = conversations
               .filter((c) => c.owner === owner)
-              .map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+              .map((c) => ({
+                id: c.id,
+                title: c.title,
+                updatedAt: c.updatedAt,
+                provider: providerOf(c),
+                model: c.model || null,
+              }));
             break;
+          case "/providers": {
+            // Sanitized provider state only. Never a credential, never a proxy.
+            object(input, ["action", "provider", "model"]);
+            const action = input.action || "status";
+            if (action === "refresh") {
+              check(active.size === 0, "BUSY");
+              await claude.refresh({ force: true });
+              await evaluateWrites();
+            } else if (action === "set-default") {
+              check(
+                [null, "claude", "codex"].includes(input.provider ?? null),
+                "INVALID_PROVIDER",
+              );
+              if (input.model !== undefined && input.model !== null) {
+                string(input.model, 128);
+                check(
+                  claude.models.some((m) => m.id === input.model),
+                  "CLAUDE_MODEL_UNAVAILABLE",
+                );
+              }
+              if (input.provider !== undefined)
+                preferences.defaultProvider = input.provider;
+              if (input.model !== undefined)
+                preferences.claudeModel = input.model;
+              await store.write("providers.json", preferences);
+            } else check(action === "status", "OPERATION_DENIED");
+            result = providerStatus();
+            break;
+          }
           case "/proposals":
             object(input, ["id"]);
             owned(owner, input.id);
             result = proposals.list(owner, input.id);
             break;
           case "/new": {
-            object(input, []);
-            check(runtimeState === "ready", "CODEX_NOT_READY");
+            object(input, ["provider", "model"]);
+            check(
+              [undefined, "claude", "codex"].includes(input.provider),
+              "INVALID_PROVIDER",
+            );
+            // The provider is fixed here, for the life of the conversation.
+            const provider = input.provider || defaultProvider();
+            if (provider === "claude") {
+              const model =
+                input.model === undefined
+                  ? claudeModel()
+                  : string(input.model, 128);
+              const catalog = await toolsFor(adapters, descriptors);
+              const t = await claude.create({
+                model,
+                tools: catalog,
+                toolSchema: TOOL_SCHEMA,
+              });
+              conversations.push({
+                id: t.id,
+                provider: "claude",
+                model,
+                owner,
+                title: "New conversation",
+                toolSchema: TOOL_SCHEMA,
+                toolNames: catalog.map((t) => t.name),
+                updatedAt: Date.now(),
+              });
+              await saveIndex();
+              result = { id: t.id, provider, model };
+              break;
+            }
+            check(input.model === undefined, "INVALID_INPUT");
+            check(codexState === "ready", "CODEX_NOT_READY");
             const catalog = await toolsFor(adapters, descriptors);
-            runtime.tools = catalog;
-            const t = await runtime.create();
+            codex.tools = catalog;
+            const t = await codex.create();
             conversations.push({
               id: t.id,
               storage: "isolated",
+              provider: "codex",
               owner,
               title: "New conversation",
               toolSchema: TOOL_SCHEMA,
@@ -804,7 +935,7 @@ export async function createService({
               updatedAt: Date.now(),
             });
             await saveIndex();
-            result = { id: t.id };
+            result = { id: t.id, provider };
             break;
           }
           case "/history": {
@@ -817,6 +948,20 @@ export async function createService({
                 proposals: [],
                 reviewRequests: reviewDecisions.list(owner, input.id),
                 toolSchema: c.toolSchema || 1,
+              };
+              break;
+            }
+            if (providerOf(c) === "claude") {
+              // Companion-owned transcript; Codex history is never consulted.
+              const transcript = await claude.read(input.id);
+              result = {
+                messages: historyMessages(transcript, (turnId, messageId) =>
+                  presentations.forMessage(owner, input.id, turnId, messageId),
+                ),
+                toolSchema: c.toolSchema || 1,
+                active: active.has(input.id),
+                proposals: proposals.list(owner, input.id),
+                reviewRequests: reviewDecisions.list(owner, input.id),
               };
               break;
             }
@@ -1007,7 +1152,7 @@ export async function createService({
       await tagCleanup.close();
       await globalTagCleanup.close();
       await exactCharacterCleanup.close();
-      runtime.close();
+      await runtime.close();
       await new Promise((r) => server.close(r));
     })());
   }

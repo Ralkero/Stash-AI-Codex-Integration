@@ -23,6 +23,8 @@ function harness({
   evidence,
   suggestionError = false,
   sendErrors = [],
+  providers,
+  rows,
 } = {}) {
   let Page,
     cursor = 0,
@@ -131,6 +133,17 @@ function harness({
         }
         if (path === "/status")
           return { runtimeState: "ready", writesEnabled: true };
+        if (path === "/providers" && providers) {
+          if (args.action === "set-default") {
+            if ("provider" in args) {
+              providers.explicitDefault = args.provider;
+              providers.defaultProvider = args.provider || "claude";
+            }
+            if ("model" in args) providers.claudeModel = args.model;
+          }
+          return providers;
+        }
+        if (path === "/conversations" && rows) return rows;
         if (path === "/conversations")
           return [
             { id: "saved", title: "Saved" },
@@ -642,3 +655,180 @@ for (const status of ["verified", "uncertain", "rejected", "cancelled"])
     assert.equal(ui.calls.filter((c) => c.path === "/decision").length, 0);
     ui.close();
   });
+
+// Objects created inside the vm context have a different prototype realm.
+const sameJson = (a, b) => assert.equal(JSON.stringify(a), JSON.stringify(b));
+const providerState = (overrides = {}) => ({
+  defaultProvider: "claude",
+  explicitDefault: null,
+  claudeModel: "claude-opus-new",
+  providers: {
+    claude: {
+      state: "ready",
+      configured: true,
+      error: null,
+      models: [
+        { id: "claude-opus-new", name: "Opus New", lifecycle: "active" },
+        { id: "claude-old", name: "Old", lifecycle: "deprecated" },
+      ],
+    },
+    codex: { state: "offline", configured: false, error: "CODEX_UNAVAILABLE" },
+  },
+  ...overrides,
+});
+test("provider panel: Claude default, model choice pinned to the new conversation, Codex still selectable", async () => {
+  const ui = harness({
+    providers: providerState(),
+    rows: [
+      { id: "saved", title: "Saved", provider: "codex", model: null },
+      {
+        id: "c1",
+        title: "Claude chat",
+        provider: "claude",
+        model: "claude-old",
+      },
+    ],
+  });
+  await ui.settle();
+  // Simple View stays uncluttered: one line, no configuration controls.
+  assert.match(ui.text(), /New conversations use Claude · claude-opus-new/);
+  assert.ok(!ui.nodes().find((n) => n.props["aria-label"] === "AI providers"));
+  const area = () => ui.nodes().find((n) => n.type === "textarea");
+  assert.match(area().props.placeholder, /^Ask Claude to search/);
+  const options = ui
+    .nodes()
+    .filter((n) => n.type === "option")
+    .map((n) => n.children.join(""));
+  assert.ok(options.includes("Saved · Codex"));
+  assert.ok(options.includes("Claude chat · Claude"));
+  ui.find("Advanced View").props.onClick();
+  await ui.settle();
+  assert.ok(ui.nodes().find((n) => n.props["aria-label"] === "AI providers"));
+  assert.match(ui.text(), /Claude: Connected · default for new conversations/);
+  assert.match(ui.text(), /Codex: Unavailable/);
+  assert.match(ui.text(), /Old \(claude-old\) · deprecated/);
+  const select = (label) =>
+    ui.nodes().find((n) => n.props["aria-label"] === label);
+  select("Claude model").props.onChange({ target: { value: "claude-old" } });
+  await ui.settle();
+  sameJson(ui.calls.filter((c) => c.path === "/providers").at(-1).args, {
+    action: "set-default",
+    model: "claude-old",
+  });
+  ui.find("New conversation").props.onClick();
+  await ui.settle();
+  sameJson(ui.calls.find((c) => c.path === "/new").args, {
+    provider: "claude",
+    model: "claude-old",
+  });
+  ui.find("Advanced View").props.onClick();
+  await ui.settle();
+  select("Default provider").props.onChange({ target: { value: "codex" } });
+  await ui.settle();
+  ui.find("New conversation").props.onClick();
+  await ui.settle();
+  sameJson(ui.calls.filter((c) => c.path === "/new").at(-1).args, {
+    provider: "codex",
+  });
+  ui.find("Advanced View").props.onClick();
+  await ui.settle();
+  ui.find("Refresh models").props.onClick();
+  await ui.settle();
+  assert.equal(
+    ui.calls.filter((c) => c.path === "/providers").at(-1).args.action,
+    "refresh",
+  );
+  ui.close();
+});
+test("an existing conversation shows its own provider and model, not the default", async () => {
+  const ui = harness({
+    saved: "saved",
+    providers: providerState(),
+    rows: [{ id: "saved", title: "Saved", provider: "codex", model: null }],
+  });
+  await ui.settle();
+  assert.match(ui.text(), /This conversation uses Codex\./);
+  assert.match(
+    ui.nodes().find((n) => n.type === "textarea").props.placeholder,
+    /^Ask Codex to search/,
+  );
+  ui.close();
+});
+test("missing Claude key shows setup guidance and never asks for the key in the page", async () => {
+  const state = providerState({ defaultProvider: "codex" });
+  state.providers.claude = {
+    state: "not_configured",
+    configured: false,
+    error: null,
+    models: [],
+  };
+  state.providers.codex = { state: "ready", configured: true, error: null };
+  const ui = harness({ providers: state });
+  await ui.settle();
+  ui.find("Advanced View").props.onClick();
+  await ui.settle();
+  assert.match(ui.text(), /Claude: API key not configured/);
+  assert.match(ui.text(), /Run Configure-Claude\.ps1/);
+  assert.match(ui.text(), /No models discovered/);
+  assert.ok(
+    !ui
+      .nodes()
+      .some(
+        (n) =>
+          n.type === "input" && /key|anthropic/i.test(JSON.stringify(n.props)),
+      ),
+    "no credential field exists in the browser",
+  );
+  assert.doesNotMatch(source, /sk-ant|x-api-key|api\.anthropic\.com/i);
+  ui.close();
+});
+test("Claude streaming, provider-aware failure and cancellation use the existing controls", async () => {
+  const ui = harness({
+    saved: "c1",
+    providers: providerState(),
+    rows: [{ id: "c1", title: "Claude chat", provider: "claude", model: "m" }],
+  });
+  await ui.settle();
+  ui.client.onEvent({
+    type: "activity",
+    threadId: "c1",
+    value: "Searching Stash",
+  });
+  ui.client.onEvent({
+    type: "delta",
+    threadId: "c1",
+    itemId: "t-m1",
+    text: "Hel",
+  });
+  ui.client.onEvent({
+    type: "delta",
+    threadId: "c1",
+    itemId: "t-m1",
+    text: "lo",
+  });
+  await ui.settle();
+  assert.match(ui.text(), /Hello/);
+  ui.find("Cancel request").props.onClick();
+  await ui.settle();
+  sameJson(ui.calls.find((c) => c.path === "/cancel").args, {
+    id: "c1",
+  });
+  ui.client.onEvent({
+    type: "error",
+    threadId: "c1",
+    code: "CLAUDE_OVERLOADED",
+    provider: "claude",
+  });
+  await ui.settle();
+  assert.match(ui.text(), /Claude is temporarily overloaded/);
+  assert.doesNotMatch(ui.text(), /Codex disconnected/);
+  ui.client.onEvent({
+    type: "error",
+    threadId: "c1",
+    code: "SOMETHING_NEW",
+    provider: "claude",
+  });
+  await ui.settle();
+  assert.match(ui.text(), /Nothing was switched to another provider/);
+  ui.close();
+});

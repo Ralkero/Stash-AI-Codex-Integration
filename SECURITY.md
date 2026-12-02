@@ -1,5 +1,66 @@
 # Security boundary
 
+## v0.13 provider boundary
+
+**Same authority for every provider.** Claude and Codex share one dispatcher
+closure. The Claude runtime contains no GraphQL, no Stash mutation, no plugin
+call and no approval code; it can only call `dispatch`. Exact saved tool-name
+catalogs, schema-version gates, the 12 owner reads, one proposal attempt, one
+review request, cleanup-call limits, stale-state checks and readback
+verification apply unchanged. A model still cannot approve anything: approval
+exists only as authenticated UI operations that are absent from the tool
+catalog.
+
+**No new capabilities.** The Messages request declares only the conversation's
+saved Stash tools. No Anthropic server tool (web search, web fetch, code
+execution, computer use, bash, text editor, MCP) is ever sent. The companion
+calls exactly two fixed URLs on `https://api.anthropic.com` (`/v1/models`,
+`/v1/messages`) with redirects refused. `/providers` accepts three fixed
+actions; it is not a proxy and carries no URL, header or body to Anthropic.
+
+**Credential.** The API key is stored in `anthropic-credential.json` inside the
+ACL-restricted state directory, encrypted with Windows DPAPI for the current
+user by `Configure-Claude.ps1`. The helper reads it without echo and never puts
+it on a command line. The companion decrypts it through the built-in
+PowerShell over a private pipe, holds it for one model refresh or one turn, and
+sends it only as the `Authorization` header to Anthropic. It is absent from
+`config.json`, `conversations.json`, transcripts, tool results, events, error
+codes, logs and every browser response. Tests assert this across all persisted
+files and all responses.
+
+Recovery and backup: a DPAPI blob is useless to another Windows account or on
+another computer, and after a Windows password reset by an administrator.
+Restore by running `Configure-Claude.ps1` again. Removing the key
+(`-Remove`) leaves conversations intact but unable to continue.
+
+Threats this does not remove: code running as the same Windows user can ask
+DPAPI for the key, exactly as it could read the Codex login. A process that can
+write the state directory could replace the credential file with its own key
+(billing redirection, not data theft) or edit a transcript. On non-Windows
+hosts the development helper stores the key unencrypted under a 0700 directory.
+
+**Data sent to Anthropic.** The shared instructions, the tool schemas, the
+user's messages and the results of tools the model called, which contain the
+scene metadata those tools return. Images, video and files are never sent.
+Thumbnails render locally in the browser as before. Anthropic's retention
+terms for your API account apply.
+
+**Errors.** Provider responses are reduced to fixed `CLAUDE_*` codes before
+leaving `anthropic-api.mjs`. Provider messages are used only to choose a code.
+Tool failures reach the model as an allowlisted code or one generic sentence,
+through the same list Codex uses.
+
+**Interrupted work.** Before each dispatch the transcript records
+`dispatching`. If the process stops, or the turn ends first, that call is
+`uncertain`: it is shown as such, described to the model in the next message,
+and never dispatched again by the companion. Proposals, cleanup jobs and review
+requests keep their own durable state machines, which remain the authority on
+whether anything was applied.
+
+**Unchanged.** Pairing, origin checks, hashed tokens, nonce and replay
+handling, the single active turn, and the WebSocket operation allowlist (one
+entry added: `/providers`).
+
 ## v0.11 REMOVE-only bulk authorization
 
 This release deliberately adds one separate write authority: remove exact native
